@@ -1,0 +1,291 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ---------------------------------------------------------------------------
+   Palette — Ink & Citation Blue.
+   Raw values live here and nowhere else. Components reference them only through
+   the Tailwind utilities generated from the @theme block below.
+   See docs/design/DESIGN.md.
+--------------------------------------------------------------------------- */
+
+:root {
+  /* Surfaces */
+  --background: #f8fafc;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --sidebar-bg: #f1f5f9;
+
+  /* Lines */
+  --border-hairline: #e2e8f0;
+  --border-strong: #cbd5e1;
+
+  /* Text */
+  --text: #0f172a;
+  --text-muted: #475569;
+  --text-subtle: #64748b;
+
+  /* Primary */
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-fg: #ffffff;
+  --link: #1d4ed8;
+  --primary-tint: #eff6ff;
+  --primary-border: #bfdbfe;
+  --chip-text: #1d4ed8;
+
+  /* Status */
+  --success: #16a34a;
+  --success-tint: #f0fdf4;
+  --warning: #f59e0b;
+  --warning-tint: #fffbeb;
+  --warning-border: #fcd34d;
+  --error: #dc2626;
+  --error-tint: #fef2f2;
+
+  /* Utility */
+  --citation-highlight: rgb(250 204 21 / 0.25);
+  --hover-veil: rgb(15 23 42 / 0.05);
+  --overlay: rgb(15 23 42 / 0.35);
+  --user-bubble: #0f172a;
+  --user-bubble-fg: #f8fafc;
+  --tooltip-bg: #0f172a;
+  --tooltip-fg: #f8fafc;
+
+  /* Neutral fills shadcn primitives reach for (muted rows, secondary surfaces) */
+  --neutral-tint: #f1f5f9;
+
+  /* The single inverted band on the landing page. Fixed in both themes, which
+     is why these are declared once and not repeated under .dark. */
+  --inverted: #0b1220;
+  --inverted-fg: #e2e8f0;
+  --inverted-muted: #94a3b8;
+  --inverted-border: #334155;
+
+  --elev-card: 0 1px 2px rgb(15 23 42 / 0.06);
+  --elev-popover: 0 8px 24px rgb(15 23 42 / 0.12);
+}
+
+.dark {
+  --background: #0b1220;
+  --surface: #111a2e;
+  --surface-raised: #162036;
+  --sidebar-bg: #0e1627;
+
+  --border-hairline: #1e293b;
+  --border-strong: #334155;
+
+  --text: #e2e8f0;
+  --text-muted: #94a3b8;
+  --text-subtle: #8493a8;
+
+  /* The primary fill stays identical across themes on purpose: it is the one
+     constant the eye anchors on when switching modes. */
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-fg: #ffffff;
+  --link: #60a5fa;
+  --primary-tint: #172554;
+  --primary-border: #1e3a8a;
+  --chip-text: #93c5fd;
+
+  --success: #22c55e;
+  --success-tint: #0f2a1b;
+  --warning: #fbbf24;
+  --warning-tint: #2a2310;
+  --warning-border: #5a4614;
+  --error: #ef4444;
+  --error-tint: #2d1517;
+
+  /* Marks the same words in the source text, so it does not change with theme. */
+  --citation-highlight: rgb(250 204 21 / 0.25);
+  --hover-veil: rgb(226 232 240 / 0.06);
+  --overlay: rgb(2 6 16 / 0.6);
+  --user-bubble: #1e293b;
+  --user-bubble-fg: #e2e8f0;
+  --tooltip-bg: #e2e8f0;
+  --tooltip-fg: #0f172a;
+
+  --neutral-tint: #1e293b;
+
+  /* Dark surfaces separate by lightness and border, not by shadow. */
+  --elev-card: none;
+  --elev-popover: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+
+/* ---------------------------------------------------------------------------
+   Theme mapping.
+   `inline` is required: it makes utilities emit the literal var(--surface)
+   rather than a snapshot of its :root value, so the .dark overrides above
+   actually re-resolve.
+--------------------------------------------------------------------------- */
+
+@theme inline {
+  /* --- Our token names ------------------------------------------------- */
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-sidebar: var(--sidebar-bg);
+
+  --color-border: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+
+  --color-foreground: var(--text);
+  --color-muted-foreground: var(--text-muted);
+  --color-subtle-foreground: var(--text-subtle);
+
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-foreground: var(--primary-fg);
+  --color-primary-tint: var(--primary-tint);
+  --color-primary-border: var(--primary-border);
+  --color-chip-text: var(--chip-text);
+  --color-link: var(--link);
+
+  --color-success: var(--success);
+  --color-success-tint: var(--success-tint);
+  --color-warning: var(--warning);
+  --color-warning-tint: var(--warning-tint);
+  --color-warning-border: var(--warning-border);
+  --color-error: var(--error);
+  --color-error-tint: var(--error-tint);
+
+  --color-citation: var(--citation-highlight);
+  --color-veil: var(--hover-veil);
+  --color-overlay: var(--overlay);
+  --color-user-bubble: var(--user-bubble);
+  --color-user-bubble-foreground: var(--user-bubble-fg);
+  --color-tooltip: var(--tooltip-bg);
+  --color-tooltip-foreground: var(--tooltip-fg);
+
+  --color-inverted: var(--inverted);
+  --color-inverted-foreground: var(--inverted-fg);
+  --color-inverted-muted: var(--inverted-muted);
+  --color-inverted-border: var(--inverted-border);
+
+  /* --- shadcn/ui aliases onto the same values -------------------------- */
+  --color-card: var(--surface);
+  --color-card-foreground: var(--text);
+  --color-popover: var(--surface-raised);
+  --color-popover-foreground: var(--text);
+  --color-secondary: var(--neutral-tint);
+  --color-secondary-foreground: var(--text);
+  --color-muted: var(--neutral-tint);
+  --color-accent: var(--hover-veil);
+  --color-accent-foreground: var(--text);
+  --color-destructive: var(--error);
+  --color-destructive-foreground: var(--primary-fg);
+  --color-input: var(--border-hairline);
+  --color-ring: var(--primary);
+
+  --color-sidebar-foreground: var(--text);
+  --color-sidebar-primary: var(--primary);
+  --color-sidebar-primary-foreground: var(--primary-fg);
+  --color-sidebar-accent: var(--primary-tint);
+  --color-sidebar-accent-foreground: var(--link);
+  --color-sidebar-border: var(--border-hairline);
+  --color-sidebar-ring: var(--primary);
+
+  /* --- Type ------------------------------------------------------------ */
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-serif: var(--font-source-serif), ui-serif, Georgia, serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* --- Radii ----------------------------------------------------------- */
+  --radius-pill: 9999px;
+  --radius-input: 12px;
+  --radius-row: 12px;
+  --radius-card: 16px;
+  --radius-dialog: 20px;
+
+  /* shadcn primitives use the generic scale; keep it aligned with ours. */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+
+  /* --- Elevation ------------------------------------------------------- */
+  --shadow-card: var(--elev-card);
+  --shadow-popover: var(--elev-popover);
+}
+
+/* ---------------------------------------------------------------------------
+   Base
+--------------------------------------------------------------------------- */
+
+@layer base {
+  * {
+    border-color: var(--border-hairline);
+  }
+
+  html {
+    font-family: var(--font-sans);
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Inter is loaded as a variable font; cap it so no component can reach for
+     a weight above 500. */
+  strong,
+  b {
+    font-weight: 500;
+  }
+
+  ::selection {
+    background-color: var(--primary-tint);
+    color: var(--text);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Utilities that encode a design rule, so the rule lives in one place.
+--------------------------------------------------------------------------- */
+
+/* Source Serif 4, weight 300, display sizes only. Never use the serif directly. */
+@utility font-display {
+  font-family: var(--font-serif);
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+/* Uppercase mono micro-label. */
+@utility text-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Answer body copy. */
+@utility text-answer {
+  font-size: 16px;
+  line-height: 1.6;
+  letter-spacing: -0.01em;
+}
+
+/* The one focus treatment, used by every interactive element. */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
+
+/* Frosted floating nav pill (landing page only). */
+@utility frosted {
+  background-color: color-mix(in srgb, var(--surface) 72%, transparent);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+}

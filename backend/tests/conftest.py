@@ -1,0 +1,94 @@
+"""Test fixtures.
+
+The suite runs against an in-memory SQLite database so `pytest` needs no network
+and no Neon branch. The ORM models are deliberately dialect-neutral, so the same
+`Base.metadata` that Alembic emits for Postgres creates the schema here.
+"""
+
+import os
+from collections.abc import Iterator
+
+import pytest
+
+# Settings are read at import time, so the environment has to be populated before
+# anything under `app` is imported.
+os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
+os.environ.setdefault("CLERK_JWKS_URL", "https://example.clerk.accounts.dev/.well-known/jwks.json")
+os.environ.setdefault("CLERK_ISSUER", "https://example.clerk.accounts.dev")
+os.environ.setdefault("FRONTEND_ORIGIN", "http://localhost:3000")
+os.environ.setdefault("APP_VERSION", "0.1.0-test")
+
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, event  # noqa: E402
+from sqlalchemy.engine import Engine  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
+from sqlalchemy.pool import StaticPool  # noqa: E402
+
+from app.api.deps import get_current_user  # noqa: E402
+from app.db.models import Base, User  # noqa: E402
+from app.db.session import get_db  # noqa: E402
+from app.main import app  # noqa: E402
+
+USER_A_CLERK_ID = "user_aaaaaaaaaaaaaaaaaaaaaaaa"
+USER_B_CLERK_ID = "user_bbbbbbbbbbbbbbbbbbbbbbbb"
+
+
+@event.listens_for(Engine, "connect")
+def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+    # SQLite ignores FK constraints unless asked, which would hide cascade bugs.
+    if dbapi_connection.__class__.__module__.startswith("sqlite3"):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+
+@pytest.fixture
+def db() -> Iterator[Session]:
+    engine = create_engine(
+        "sqlite+pysqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    session = session_factory()
+    try:
+        yield session
+    finally:
+        session.close()
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+@pytest.fixture
+def users(db: Session) -> dict[str, User]:
+    """Two distinct users, used for the ownership-isolation tests."""
+    user_a = User(clerk_user_id=USER_A_CLERK_ID, email="a@example.com")
+    user_b = User(clerk_user_id=USER_B_CLERK_ID, email="b@example.com")
+    db.add_all([user_a, user_b])
+    db.commit()
+    db.refresh(user_a)
+    db.refresh(user_b)
+    return {"a": user_a, "b": user_b}
+
+
+@pytest.fixture
+def client(db: Session) -> Iterator[TestClient]:
+    """A client with the database overridden but auth left real (so it 401s)."""
+    app.dependency_overrides[get_db] = lambda: db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def as_user(db: Session, users: dict[str, User]):
+    """Factory returning a TestClient authenticated as user 'a' or 'b'."""
+
+    def _as_user(which: str) -> TestClient:
+        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_current_user] = lambda: users[which]
+        return TestClient(app)
+
+    yield _as_user
+    app.dependency_overrides.clear()

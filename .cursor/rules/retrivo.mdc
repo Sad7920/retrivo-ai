@@ -1,0 +1,80 @@
+---
+description: Retrivo AI project conventions
+alwaysApply: true
+---
+
+# Project: Retrivo AI
+A production-grade "Ask My Documents" RAG platform. Users upload PDFs, Markdown and web pages into workspaces, ask questions, and get answers with exact-paragraph citations. If evidence is insufficient, the system refuses explicitly. This is an engineering portfolio project: correctness, testability and measurability matter more than features.
+
+## Architecture (do not change without asking)
+- Monorepo: /frontend (Next.js App Router, TypeScript, Tailwind, shadcn/ui), /backend (Python 3.11+, FastAPI), /eval (golden dataset + eval runners), /prompts (versioned YAML prompts), /docs.
+- Metadata in PostgreSQL (Neon) via SQLAlchemy 2.0 + Alembic. Vectors in Chroma (persistent local directory, one collection per workspace). BM25 via rank_bm25.
+- Embeddings: local BAAI/bge-small-en-v1.5 via sentence-transformers. Use the BGE query instruction prefix for queries only, never for documents.
+- LLM: Gemini API behind an `LLMClient` interface (never call the SDK outside that module). Model name comes from env.
+- Auth: Clerk. Frontend uses Clerk sessions; backend verifies the Clerk JWT using JWKS. Every query is scoped to the authenticated user's workspaces. Never trust a workspace_id without checking ownership.
+- No Docker. Everything runs via simple documented commands.
+
+## Code conventions
+- Backend: type hints everywhere, Pydantic v2 schemas, pydantic-settings for config, structured logging, small modules with single responsibility: app/api, app/core, app/db, app/ingestion, app/rag, app/llm, app/prompts.
+- Pipeline functions (chunking, embedding, retrieval, reranking) must be pure and decoupled from the DB and HTTP layer so /eval can reuse them.
+- Frontend: strict TypeScript, no `any`, server components by default, shadcn/ui components restyled to the design system below. Tailwind v4 `@theme` tokens, with shadcn's CSS variables mapped onto them (light + dark). Never hard-code hex values in components.
+- Prompts live ONLY in /prompts as versioned YAML. No prompt strings inline in code (from milestone M2.4 onward).
+- All secrets via env vars. Maintain `.env.example` files. Never commit secrets.
+- Every external call (Gemini, URL fetch) has timeouts, retries with exponential backoff (respect 429), and clear error messages.
+
+## Product rules
+- Every answer sentence that makes a factual claim must carry a citation [n] that maps to a retrieved chunk.
+- Citations expose: document name, page (PDFs), heading path (MD/web), paragraph index, and the exact chunk text.
+- "Insufficient evidence" is a first-class successful state (an amber card, never red, never an error toast).
+- Visual design follows the Design system section below and /docs/design/DESIGN.md. Both themes required.
+
+## Design system (UI source of truth; M1.1 expands this into /docs/design/DESIGN.md)
+Mood: calm, trustworthy, compact. A research desk, not a chatbot toy. Mostly neutral, one blue, status colors only where they carry meaning. Palette = Ink & Citation Blue. Layout and component details borrowed from Perplexity, Voiceflow, ChatGPT, Together AI and General Intelligence Company (Refero styles).
+
+Color tokens (light / dark)
+- background #F8FAFC / #0B1220; surface #FFFFFF / #111A2E; surface-raised #FFFFFF / #162036 (popovers, dialogs); sidebar #F1F5F9 / #0E1627
+- border #E2E8F0 / #1E293B; border-strong #CBD5E1 / #334155
+- text #0F172A / #E2E8F0; text-muted #475569 / #94A3B8; text-subtle #64748B / #8493A8 (placeholders, captions)
+- primary #2563EB (fill, both themes); primary-hover #1D4ED8; link/accent text #1D4ED8 / #60A5FA; primary-fg #FFFFFF
+- primary-tint #EFF6FF / #172554; primary-border #BFDBFE / #1E3A8A; chip-text #1D4ED8 / #93C5FD
+- citation-highlight rgba(250,204,21,0.25) in both themes
+- success #16A34A / #22C55E (tint #F0FDF4 / #0F2A1B); warning #F59E0B / #FBBF24 (tint #FFFBEB / #2A2310, border #FCD34D / #5A4614); error #DC2626 / #EF4444 (tint #FEF2F2 / #2D1517)
+- hover-veil rgba(15,23,42,0.05) / rgba(226,232,240,0.06); user-bubble #0F172A / #1E293B with light text; tooltips inverted (#0F172A / #E2E8F0)
+
+Type
+- Inter for all UI, weights 400 and 500 only, tracking 0 (-0.01em at 18px and above). Body 16px / 1.6 for answers, 14px / 1.45 for UI, 12px / 1.4 for captions.
+- Source Serif 4, weight 300 only, for display headings of 22px and above: landing hero (48-56px), page titles (32px), empty-state headings (22-32px). Tracking -0.02em, line-height 1.15. Never below 22px, never bolder.
+- JetBrains Mono 12-13px for citation chips, scores, stage labels, code. Labels: uppercase 11px with +0.04em tracking. Use tabular numerals for scores and timings.
+
+Shape, spacing, layout
+- 4px base unit. App density is compact (8px element gaps, 16px card padding). Landing is comfortable (24px card padding, 80-120px section gaps, 1200px max width).
+- Radius: buttons, chips, badges = pill (9999px). Inputs = 12px. Small cards and list rows = 12px. Cards = 16px. Dialogs and large surfaces = 20px.
+- 1px hairline borders define surfaces. Shadows: none on buttons. Cards 0 1px 2px rgba(15,23,42,0.06). Popovers and dialogs 0 8px 24px rgba(15,23,42,0.12). In dark mode use border-strong instead of shadows.
+- App layout: 260px sidebar (workspaces and conversations), chat column up to 760px centered, 380px right panel (Sources / Documents tabs). On mobile the sidebar and right panel become sheets.
+
+Interaction
+- Hover = veil on rows and ghost controls. Focus = 2px primary ring with 2px offset on every interactive element. Active nav item = primary-tint fill with primary text. Active tab = 2px primary underline dash.
+- Blue appears only for: the one primary action per view, active nav or tab, the active citation chip, links, focus rings.
+
+Components
+- Buttons: primary = filled primary, white text, pill, 14px/500, min-height 36px. Secondary = transparent, 1px border-strong, text color. Ghost = veil on hover. Destructive = secondary with error text; the final confirm in a delete dialog may be filled error. No shadows.
+- Messages: user = right-aligned bubble (20px radius, max 80% width, user-bubble fill). Assistant = no bubble, full column width, 16px/1.6, citation chips inline.
+- Composer: a surface card (16px radius, hairline border) holding an auto-growing textarea and a 36px circular primary send button. The largest interactive element on screen.
+- Citation chip: pill, 22px high, JetBrains Mono 12px, primary-tint fill, primary-border, chip-text. Active chip = primary fill, white text.
+- Source panel: surface card; header with document name and mono meta line (PAGE 4 or SECTION path, PARAGRAPH n); full chunk text with the citation highlight on the supporting passage.
+- Status badges: pill with tint fill, dot and text. Ready = success. Processing = muted with spinner. Failed = error. Always text plus glyph, never color alone.
+- Refusal card: warning tint fill, 1px warning border, 16px radius, amber icon (circle-alert), heading in Inter 500 18px, the fixed refusal message, then a "Closest passages" list labeled "related but insufficient". Never red. Never an error toast.
+- Debug panel: dense table, 13px, tabular numerals. Stage tags in uppercase mono pills (VECTOR primary-tint, BM25 slate tint, FUSED slate, RERANK primary). Rank-change arrows are neutral, with success color only for a rank improvement. Timings bar in tonal slate steps with the rerank stage in primary.
+- Tooltips inverted. Dialogs use 20px radius with pill buttons.
+- Landing page only: frosted floating nav pill (backdrop blur, hairline border), serif hero headline, a product preview built from the real components, alternating background/surface bands, exactly one inverted dark band (#0B1220) with the pipeline diagram.
+
+Don't
+- Don't use pure #000 or text transparency for body text. Don't use font weights above 500, or the serif at any weight but 300. Don't add accent hues beyond primary blue and the three status colors. Don't use status colors decoratively. Don't put shadows on buttons. Don't use blue fills for secondary actions. Don't use gradients. Don't hard-code hex values in components. Don't use serif below 22px.
+
+## Working style
+- Implement ONLY the current milestone. Don't pre-build later milestones.
+- Before coding, state a short plan and list files you will create or change.
+- Write tests alongside the code. Each milestone ends with a "how to test" run that must pass.
+- Check the installed library version's docs rather than assuming APIs (Clerk, LangChain, Ragas, Chroma, sentence-transformers change often).
+- When a decision is ambiguous, pick the simplest option that satisfies the acceptance criteria, and note it in /docs/decisions.md.
+- Keep README run instructions current at the end of every milestone.
