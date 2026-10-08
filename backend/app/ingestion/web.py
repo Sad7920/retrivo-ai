@@ -25,6 +25,9 @@ from app.ingestion.ssrf import validate_url
 logger = logging.getLogger(__name__)
 
 _MAX_ATTEMPTS = 3
+_RETRY_AFTER_CAP_SECONDS = 30.0
+_BACKOFF_BASE_SECONDS = 0.5
+_BACKOFF_CAP_SECONDS = 8.0
 _BLOCK_TAGS = {"p", "li", "item", "pre", "blockquote", "quote", "td", "th", "cell"}
 _SKIP_TAGS = {"script", "style", "nav", "footer", "noscript", "form"}
 
@@ -139,10 +142,10 @@ def _fetch_once(url: str) -> str:
 def _backoff(attempt: int, retry_after: str | None) -> float:
     if retry_after:
         try:
-            return min(float(retry_after), 30.0)
+            return min(float(retry_after), _RETRY_AFTER_CAP_SECONDS)
         except ValueError:
             pass
-    return min(0.5 * (2**attempt), 8.0)
+    return min(_BACKOFF_BASE_SECONDS * (2**attempt), _BACKOFF_CAP_SECONDS)
 
 
 def _name_from_url(url: str) -> str:

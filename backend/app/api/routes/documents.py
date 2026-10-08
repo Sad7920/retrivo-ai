@@ -37,12 +37,13 @@ from app.ingestion.storage import (
     sha256_hex,
 )
 from app.ingestion.tasks import parse_document_task
-from app.schemas.document import BlockList, BlockRead, DocumentRead, UrlIngest
+from app.schemas.document import BlockList, BlockRead, DocumentRead, DuplicateDocument, UrlIngest
 
 workspace_router = APIRouter(prefix="/workspaces/{workspace_id}/documents", tags=["documents"])
 router = APIRouter(prefix="/documents", tags=["documents"])
 
-_DUPLICATE_MESSAGE = "A document with this content already exists in this workspace"
+_BLOCKS_DEFAULT_LIMIT = 50
+_BLOCKS_MAX_LIMIT = 200
 
 
 def _block_count(db: Session, document_id: uuid.UUID) -> int:
@@ -72,13 +73,17 @@ def _to_read(db: Session, document: Document) -> DocumentRead:
 
 
 def _duplicate(db: Session, document: Document) -> HTTPException:
+    body = DuplicateDocument(document=_to_read(db, document))
     return HTTPException(
         status_code=status.HTTP_409_CONFLICT,
-        detail={
-            "message": _DUPLICATE_MESSAGE,
-            "document": _to_read(db, document).model_dump(mode="json"),
-        },
+        detail=body.model_dump(mode="json"),
     )
+
+
+def _reject_duplicate(db: Session, workspace_id: uuid.UUID, content_hash: str) -> None:
+    existing = _existing_by_hash(db, workspace_id, content_hash)
+    if existing is not None:
+        raise _duplicate(db, existing)
 
 
 def _existing_by_hash(db: Session, workspace_id: uuid.UUID, content_hash: str) -> Document | None:
@@ -165,9 +170,7 @@ def upload_document(
         )
 
     content_hash = sha256_hex(data)
-    existing = _existing_by_hash(db, workspace.id, content_hash)
-    if existing is not None:
-        raise _duplicate(db, existing)
+    _reject_duplicate(db, workspace.id, content_hash)
 
     document = Document(
         workspace_id=workspace.id,
@@ -194,9 +197,7 @@ def ingest_url(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     content_hash = sha256_hex(url.encode("utf-8"))
-    existing = _existing_by_hash(db, workspace.id, content_hash)
-    if existing is not None:
-        raise _duplicate(db, existing)
+    _reject_duplicate(db, workspace.id, content_hash)
 
     parsed = urlparse(url)
     name = parsed.netloc or url
@@ -221,7 +222,7 @@ def get_document(document: OwnedDocument, db: DbSession) -> DocumentRead:
 def list_blocks(
     document: OwnedDocument,
     db: DbSession,
-    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    limit: Annotated[int, Query(ge=1, le=_BLOCKS_MAX_LIMIT)] = _BLOCKS_DEFAULT_LIMIT,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BlockList:
     total = _block_count(db, document.id)

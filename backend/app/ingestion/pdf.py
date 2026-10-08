@@ -16,6 +16,7 @@ from app.ingestion.exceptions import ParseError
 from app.ingestion.schemas import ParsedBlock, ParsedDocument
 
 _SCANNED = "scanned PDFs are not supported yet"
+_EDGE_LINE_MAX_CHARS = 80
 
 
 def parse_pdf(data: bytes, *, name: str) -> ParsedDocument:
@@ -80,7 +81,7 @@ def _repeated_edge_lines(pages: list[list[str]]) -> set[str]:
     for paragraphs in pages:
         edge = set(paragraphs[:2] + paragraphs[-2:])
         for line in edge:
-            if len(line) <= 80:
+            if len(line) <= _EDGE_LINE_MAX_CHARS:
                 counts[line] += 1
 
     threshold = max(2, (len(pages) + 1) // 2)

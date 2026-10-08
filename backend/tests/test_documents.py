@@ -3,12 +3,13 @@
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from tests.conftest import FIXTURES_DIR, AsUser
 from tests.pdf_factory import make_empty_pdf, make_pdf
 
 
-def _workspace(as_user: AsUser, name: str = "Research") -> tuple:
+def _workspace(as_user: AsUser, name: str = "Research") -> tuple[TestClient, str]:
     client = as_user("a")
     workspace_id = client.post("/workspaces", json={"name": name}).json()["id"]
     return client, workspace_id

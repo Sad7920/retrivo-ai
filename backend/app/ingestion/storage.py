@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 _ALLOWED_EXTENSIONS = {".pdf": "pdf", ".md": "markdown", ".markdown": "markdown"}
+_MAX_FILENAME_CHARS = 200
 
 
 def allowed_source_type(filename: str) -> str | None:
@@ -27,7 +28,7 @@ def safe_filename(filename: str) -> str:
     cleaned = _UNSAFE.sub("_", base).strip("._")
     if not cleaned:
         cleaned = "upload"
-    return cleaned[:200]
+    return cleaned[:_MAX_FILENAME_CHARS]
 
 
 def sha256_hex(data: bytes) -> str:
@@ -61,7 +62,15 @@ def delete_upload(storage_path: str | None) -> None:
     try:
         path.unlink(missing_ok=True)
     except OSError:
-        logger.warning("failed to delete upload", extra={"path": str(path)})
+        parts = Path(storage_path).parts
+        logger.warning(
+            "failed to delete upload",
+            extra={
+                "path": str(path),
+                "storage_path": storage_path,
+                "workspace_id": parts[0] if parts else None,
+            },
+        )
     parent = path.parent
     try:
         parent.rmdir()

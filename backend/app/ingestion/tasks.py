@@ -21,22 +21,23 @@ def parse_document_task(document_id: uuid.UUID) -> None:
         document = db.get(Document, document_id)
         if document is None:
             return
+        log_fields = {
+            "document_id": str(document.id),
+            "workspace_id": str(document.workspace_id),
+        }
         try:
             parsed = _parse(document)
         except (ParseError, UnsafeURLError) as exc:
             document.status = DocumentStatus.FAILED
             document.error = str(exc)
             db.commit()
-            logger.info(
-                "document parse failed",
-                extra={"document_id": str(document_id), "error": str(exc)},
-            )
+            logger.info("document parse failed", extra={**log_fields, "error": str(exc)})
             return
         except Exception as exc:
             document.status = DocumentStatus.FAILED
             document.error = f"Parsing failed: {exc}"
             db.commit()
-            logger.exception("document parse crashed", extra={"document_id": str(document_id)})
+            logger.exception("document parse crashed", extra=log_fields)
             return
 
         document.name = parsed.name
@@ -58,7 +59,7 @@ def parse_document_task(document_id: uuid.UUID) -> None:
         db.commit()
         logger.info(
             "document parsed",
-            extra={"document_id": str(document_id), "blocks": len(parsed.blocks)},
+            extra={**log_fields, "blocks": len(parsed.blocks)},
         )
     finally:
         db.close()

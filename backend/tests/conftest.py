@@ -1,12 +1,12 @@
 """Test fixtures.
 
-The suite runs against an in-memory SQLite database so `pytest` needs no network
+The suite runs against a temporary SQLite file so `pytest` needs no network
 and no Neon branch. The ORM models are deliberately dialect-neutral, so the same
 `Base.metadata` that Alembic emits for Postgres creates the schema here.
 
-The test database is a temp-file SQLite so the request session and the
-background parse task (which runs in a threadpool) can open separate
-connections and still see the same rows.
+A file, rather than `:memory:`, lets the request session and the background
+parse task (which runs in a threadpool) open separate connections and still
+see the same rows.
 """
 
 import os
