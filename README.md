@@ -12,9 +12,10 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M1.1.** Monorepo scaffolding, Clerk authentication, the
-Postgres schema, workspace CRUD, and the full design system with a themed app
-shell. Ingestion, retrieval and chat arrive in later milestones.
+**Status: milestone M1.2.** Workspaces, Clerk auth, and document ingestion.
+Upload a PDF or Markdown file, or a public URL; parsing runs in the background
+and stores citation-ready blocks (page numbers, heading paths, paragraph index).
+Retrieval and chat arrive in later milestones.
 
 ---
 
@@ -111,7 +112,8 @@ npm run dev
 ```bash
 # Backend
 cd backend
-uv run pytest          # 19 tests: health, CRUD, ownership isolation, 401s
+uv run alembic upgrade head   # M1.2 adds documents + document_blocks
+uv run pytest          # 51 tests: health, CRUD, parsers, document API, SSRF, 401s
 uv run ruff check .
 uv run ruff format --check .
 
@@ -133,6 +135,32 @@ npm run build          # includes the TypeScript check
 | POST | `/workspaces` | required | 409 if the name is already yours |
 | PATCH | `/workspaces/{id}` | required | 404 if not yours |
 | DELETE | `/workspaces/{id}` | required | 404 if not yours |
+| POST | `/workspaces/{id}/documents` | required | Multipart file (`.pdf`, `.md`, `.markdown`). 409 on duplicate content |
+| POST | `/workspaces/{id}/documents/url` | required | `{url}`. Private/loopback/link-local hosts are 400 |
+| GET | `/workspaces/{id}/documents` | required | Documents in that workspace |
+| GET | `/documents/{id}` | required | Includes `block_count`. 404 if not yours |
+| GET | `/documents/{id}/blocks` | required | Parsed blocks; `limit` and `offset` |
+| DELETE | `/documents/{id}` | required | 404 if not yours |
+
+File uploads are stored under `backend/data/uploads/{workspace_id}/`. Parsing
+runs after the response: the create call returns `status: pending`, then a GET
+shows `parsed` or `failed`. A scanned PDF fails with
+`"scanned PDFs are not supported yet"`.
+
+Defaults, all overridable in `backend/.env`: uploads and fetched pages are
+capped at 20 MiB (`MAX_UPLOAD_BYTES`, `FETCH_MAX_BYTES`). A URL fetch times out
+after 15 seconds (`FETCH_TIMEOUT_SECONDS`), follows at most 5 redirects
+(`FETCH_MAX_REDIRECTS`), and sends `RetrivoAI/0.1 (document-ingestion)` as
+`FETCH_USER_AGENT`.
+
+To try URL ingest against a real docs page (needs a Clerk session token):
+
+```bash
+curl -sS -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/documents/url" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"url":"https://react.dev/learn"}'
+```
 
 Authentication is a Clerk session token in `Authorization: Bearer <token>`. The
 backend verifies the RS256 signature against the instance's JWKS, checks the

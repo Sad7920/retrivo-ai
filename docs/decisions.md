@@ -130,3 +130,43 @@ token failures raise 401.
 exits instead of one. Worth it: the status code is the first thing anyone reads
 when debugging auth, and pointing it at the wrong half of the system cost real
 time here. `tests/test_auth.py::test_unreachable_jwks_is_503_not_401` pins it.
+
+---
+
+## 2026-10-08 — M1.2: `document_blocks` table next to `documents`
+
+**Context.** The milestone listed columns for `documents` and a `GET /documents/{id}/blocks` inspection endpoint, but not a table for the blocks themselves. Status becomes `parsed` after the background task, so the parse output has to live somewhere.
+
+**Decision.** Add `document_blocks` (ordinal, text, page, paragraph_index, heading_path JSON, source_uri) with `ON DELETE CASCADE` from `documents`. The GET endpoint reads this table. Chunking in a later milestone can consume the same rows or replace them; we are not inventing a chunk schema now.
+
+**Cost.** One extra table in M1.2. Without it the inspection endpoint and the `parsed` status would have nowhere to put citation metadata.
+
+---
+
+## 2026-10-08 — M1.2: VARCHAR enums, not native Postgres ENUM
+
+**Context.** `source_type` and `status` are closed sets. Native Postgres enums are awkward to migrate and SQLite cannot store them, which would split the test database from Neon.
+
+**Decision.** Store the values as VARCHAR via SQLAlchemy `Enum(..., native_enum=False)` and keep generating ids in Python, same dialect-neutral stance as M1.1.
+
+**Cost.** The database will not reject an unknown string inserted by raw SQL. Application code is the only writer.
+
+---
+
+## 2026-10-08 — M1.2: URL uniqueness is the canonical URL, not fetched bytes
+
+**Context.** File uploads are deduplicated by SHA-256 of the bytes. URL ingest parses in a background task, so the content hash is not known at insert time. Hashing after fetch would mean a `pending` row that can then collide and fail.
+
+**Decision.** Hash the canonical URL (scheme/host lowercased, fragment stripped) at insert. Re-submitting the same URL in a workspace is 409. Two URLs that happen to serve identical HTML are allowed.
+
+**Cost.** We will re-fetch a page that moved to a new URL. We will not treat mirror URLs as duplicates. Both are the simpler behaviour.
+
+---
+
+## 2026-10-08 — M1.2: SSRF is resolve-and-check, not IP-pinned connect
+
+**Context.** A thorough SSRF defence pins the resolved IP on the TCP connection so DNS cannot change between the check and the request (DNS rebinding). Pinning an IP while keeping TLS hostname verification needs a custom transport.
+
+**Decision.** Reject anything that is not globally routable after `getaddrinfo`, re-check every redirect hop, and connect with httpx as usual. Tests cover localhost, link-local and RFC1918 literals.
+
+**Cost.** A resolver that answers a public A record first and a private one on the second lookup could still sneak through. Honest residual risk for a portfolio project; IP pinning can land later without changing the API.
