@@ -20,8 +20,8 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=8.3",
-    "httpx>=0.28",
-    # Starlette's TestClient warns on httpx 0.x and wants httpx2.
+    # Starlette's TestClient imports httpx2 and deprecates httpx 0.x, so only
+    # the former is declared.
     "httpx2>=2.13",
     "ruff>=0.8",
 ]

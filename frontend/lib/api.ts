@@ -30,6 +30,13 @@ export class ApiError extends Error {
   }
 }
 
+/** The 409 message is the same for create and rename. */
+export function workspaceWriteError(cause: unknown, fallback: string): string {
+  return cause instanceof ApiError && cause.status === 409
+    ? "You already have a workspace with that name."
+    : fallback;
+}
+
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 type RequestOptions = {

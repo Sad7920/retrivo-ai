@@ -111,14 +111,14 @@ npm run dev
 ```bash
 # Backend
 cd backend
-uv run pytest          # 18 tests: health, CRUD, ownership isolation, 401s
+uv run pytest          # 19 tests: health, CRUD, ownership isolation, 401s
 uv run ruff check .
 uv run ruff format --check .
 
 # Frontend
 cd frontend
+npm run lint
 npm run build          # includes the TypeScript check
-npx eslint .
 ```
 
 ---

@@ -11,8 +11,7 @@ const buttonVariants = cva(
   [
     "group/button inline-flex shrink-0 items-center justify-center gap-2 rounded-pill",
     "border border-transparent whitespace-nowrap select-none",
-    "text-sm font-medium transition-colors outline-none",
-    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+    "text-sm font-medium focus-ring transition-colors outline-none",
     "disabled:pointer-events-none disabled:opacity-50",
     "[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   ].join(" "),

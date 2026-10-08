@@ -1,6 +1,5 @@
 "use client";
 
-import { cn } from "cn";
 import { MoreHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -24,7 +23,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError, type Workspace } from "@/lib/api";
+import { workspaceWriteError, type Workspace } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 
 const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
@@ -53,9 +52,7 @@ export function WorkspaceCard({ workspace }: { workspace: Workspace }) {
       router.refresh();
     } catch (cause) {
       setError(
-        cause instanceof ApiError && cause.status === 409
-          ? "You already have a workspace with that name."
-          : "Something went wrong. Check that the API is running."
+        workspaceWriteError(cause, "Something went wrong. Check that the API is running.")
       );
     } finally {
       setPending(false);
@@ -69,7 +66,7 @@ export function WorkspaceCard({ workspace }: { workspace: Workspace }) {
           <CardTitle>
             <Link
               href={`/app/w/${workspace.id}`}
-              className="rounded-row after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="focus-ring rounded-row after:absolute after:inset-0"
             >
               {workspace.name}
             </Link>
@@ -99,7 +96,7 @@ export function WorkspaceCard({ workspace }: { workspace: Workspace }) {
           </CardAction>
         </CardHeader>
         <CardContent>
-          <p className={cn("text-xs text-subtle-foreground")}>
+          <p className="text-xs text-subtle-foreground">
             Created {DATE_FORMAT.format(new Date(workspace.created_at))}
           </p>
         </CardContent>

@@ -7,7 +7,7 @@ const badgeVariants = cva(
   [
     "inline-flex w-fit shrink-0 items-center justify-center gap-1.5 rounded-pill",
     "border border-transparent px-2.5 py-0.5 text-xs font-medium whitespace-nowrap",
-    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+    "focus-ring",
     "[&>svg]:pointer-events-none [&>svg]:size-3",
   ].join(" "),
   {

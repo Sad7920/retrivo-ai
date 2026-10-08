@@ -1,12 +1,6 @@
 """Workspace CRUD and ownership isolation."""
 
-from collections.abc import Callable
-
-from fastapi.testclient import TestClient
-
-from tests.conftest import USER_A_CLERK_ID
-
-AsUser = Callable[[str], TestClient]
+from tests.conftest import USER_A_CLERK_ID, AsUser
 
 
 def test_me_returns_the_authenticated_user(as_user: AsUser) -> None:

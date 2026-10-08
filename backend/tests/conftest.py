@@ -6,7 +6,8 @@ and no Neon branch. The ORM models are deliberately dialect-neutral, so the same
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from typing import Any
 
 import pytest
 
@@ -32,9 +33,12 @@ from app.main import app  # noqa: E402
 USER_A_CLERK_ID = "user_aaaaaaaaaaaaaaaaaaaaaaaa"
 USER_B_CLERK_ID = "user_bbbbbbbbbbbbbbbbbbbbbbbb"
 
+#: Takes "a" or "b" and returns a client authenticated as that user.
+AsUser = Callable[[str], TestClient]
+
 
 @event.listens_for(Engine, "connect")
-def _enable_sqlite_foreign_keys(dbapi_connection, _connection_record) -> None:
+def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
     # SQLite ignores FK constraints unless asked, which would hide cascade bugs.
     if dbapi_connection.__class__.__module__.startswith("sqlite3"):
         cursor = dbapi_connection.cursor()
@@ -82,7 +86,7 @@ def client(db: Session) -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def as_user(db: Session, users: dict[str, User]):
+def as_user(db: Session, users: dict[str, User]) -> Iterator[AsUser]:
     """Factory returning a TestClient authenticated as user 'a' or 'b'."""
 
     def _as_user(which: str) -> TestClient:

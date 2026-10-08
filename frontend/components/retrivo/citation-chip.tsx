@@ -20,7 +20,7 @@ export function CitationChip({
       className={cn(
         "inline-flex h-[22px] items-center rounded-pill border px-2 align-middle",
         "font-mono text-xs tabular-nums transition-colors",
-        "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+        "focus-ring",
         active
           ? "border-primary bg-primary text-primary-foreground"
           : "border-primary-border bg-primary-tint text-chip-text hover:border-primary",

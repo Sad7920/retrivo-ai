@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError } from "@/lib/api";
+import { workspaceWriteError } from "@/lib/api";
 import { useApi } from "@/lib/use-api";
 
 export function NewWorkspaceDialog({ trigger }: { trigger: React.ReactNode }) {
@@ -40,9 +40,10 @@ export function NewWorkspaceDialog({ trigger }: { trigger: React.ReactNode }) {
       router.refresh();
     } catch (cause) {
       setError(
-        cause instanceof ApiError && cause.status === 409
-          ? "You already have a workspace with that name."
-          : "Could not create the workspace. Check that the API is running."
+        workspaceWriteError(
+          cause,
+          "Could not create the workspace. Check that the API is running."
+        )
       );
     } finally {
       setPending(false);

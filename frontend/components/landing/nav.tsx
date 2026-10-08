@@ -30,7 +30,7 @@ export function LandingNav() {
             <li key={link.href}>
               <Link
                 href={link.href}
-                className="rounded-pill px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-veil hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                className="focus-ring rounded-pill px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-veil hover:text-foreground"
               >
                 {link.label}
               </Link>
