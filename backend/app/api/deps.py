@@ -7,6 +7,7 @@ or the cache lifespan expires, so the happy path makes no network call.
 
 import logging
 import ssl
+import uuid
 from typing import Annotated, Any
 
 import certifi
@@ -19,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import User
+from app.db.models import Document, User, Workspace
 from app.db.session import get_db
 
 logger = logging.getLogger(__name__)
@@ -148,3 +149,35 @@ def get_current_user(
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
 DbSession = Annotated[Session, Depends(get_db)]
+
+
+def get_owned_workspace(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    db: DbSession,
+) -> Workspace:
+    workspace = db.scalar(
+        select(Workspace).where(Workspace.id == workspace_id, Workspace.user_id == user.id)
+    )
+    if workspace is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
+    return workspace
+
+
+def get_owned_document(
+    document_id: uuid.UUID,
+    user: CurrentUser,
+    db: DbSession,
+) -> Document:
+    document = db.scalar(
+        select(Document)
+        .join(Workspace)
+        .where(Document.id == document_id, Workspace.user_id == user.id)
+    )
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+    return document
+
+
+OwnedWorkspace = Annotated[Workspace, Depends(get_owned_workspace)]
+OwnedDocument = Annotated[Document, Depends(get_owned_document)]

@@ -23,6 +23,17 @@ class Settings(BaseSettings):
     app_version: str = Field(default="0.1.0", alias="APP_VERSION")
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
+    max_upload_bytes: int = Field(default=20 * 1024 * 1024, alias="MAX_UPLOAD_BYTES")
+    upload_dir: str = Field(default="data/uploads", alias="UPLOAD_DIR")
+
+    fetch_timeout_seconds: float = Field(default=15.0, alias="FETCH_TIMEOUT_SECONDS")
+    fetch_max_bytes: int = Field(default=20 * 1024 * 1024, alias="FETCH_MAX_BYTES")
+    fetch_max_redirects: int = Field(default=5, alias="FETCH_MAX_REDIRECTS")
+    fetch_user_agent: str = Field(
+        default="RetrivoAI/0.1 (document-ingestion)",
+        alias="FETCH_USER_AGENT",
+    )
+
     @field_validator("clerk_issuer")
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:

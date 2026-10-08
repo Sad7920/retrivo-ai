@@ -3,10 +3,15 @@
 The suite runs against an in-memory SQLite database so `pytest` needs no network
 and no Neon branch. The ORM models are deliberately dialect-neutral, so the same
 `Base.metadata` that Alembic emits for Postgres creates the schema here.
+
+The test database is a temp-file SQLite so the request session and the
+background parse task (which runs in a threadpool) can open separate
+connections and still see the same rows.
 """
 
 import os
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -23,15 +28,18 @@ from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, event  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
-from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.api.deps import get_current_user  # noqa: E402
+from app.core.config import get_settings  # noqa: E402
+from app.db import session as db_session  # noqa: E402
 from app.db.models import Base, User  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
 
 USER_A_CLERK_ID = "user_aaaaaaaaaaaaaaaaaaaaaaaa"
 USER_B_CLERK_ID = "user_bbbbbbbbbbbbbbbbbbbbbbbb"
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
 
 #: Takes "a" or "b" and returns a client authenticated as that user.
 AsUser = Callable[[str], TestClient]
@@ -46,22 +54,38 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) 
         cursor.close()
 
 
+@pytest.fixture(autouse=True)
+def _upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    get_settings.cache_clear()
+
+
 @pytest.fixture
-def db() -> Iterator[Session]:
+def db(tmp_path: Path) -> Iterator[Session]:
     engine = create_engine(
-        "sqlite+pysqlite:///:memory:",
+        f"sqlite+pysqlite:///{tmp_path / 'retrivo.db'}",
         connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
     )
     Base.metadata.create_all(engine)
-    session_factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-    session = session_factory()
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    previous = db_session.SessionLocal
+    db_session.SessionLocal = factory
+    session = factory()
     try:
         yield session
     finally:
         session.close()
+        db_session.SessionLocal = previous
         Base.metadata.drop_all(engine)
         engine.dispose()
+
+
+def _override_get_db() -> Iterator[Session]:
+    session = db_session.SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 @pytest.fixture
@@ -79,7 +103,7 @@ def users(db: Session) -> dict[str, User]:
 @pytest.fixture
 def client(db: Session) -> Iterator[TestClient]:
     """A client with the database overridden but auth left real (so it 401s)."""
-    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_db] = _override_get_db
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -90,7 +114,7 @@ def as_user(db: Session, users: dict[str, User]) -> Iterator[AsUser]:
     """Factory returning a TestClient authenticated as user 'a' or 'b'."""
 
     def _as_user(which: str) -> TestClient:
-        app.dependency_overrides[get_db] = lambda: db
+        app.dependency_overrides[get_db] = _override_get_db
         app.dependency_overrides[get_current_user] = lambda: users[which]
         return TestClient(app)
 

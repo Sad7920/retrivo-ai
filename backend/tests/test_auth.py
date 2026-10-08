@@ -15,6 +15,12 @@ from app.api import deps
         ("post", "/workspaces"),
         ("patch", "/workspaces/00000000-0000-0000-0000-000000000000"),
         ("delete", "/workspaces/00000000-0000-0000-0000-000000000000"),
+        ("get", "/workspaces/00000000-0000-0000-0000-000000000000/documents"),
+        ("post", "/workspaces/00000000-0000-0000-0000-000000000000/documents"),
+        ("post", "/workspaces/00000000-0000-0000-0000-000000000000/documents/url"),
+        ("get", "/documents/00000000-0000-0000-0000-000000000000"),
+        ("get", "/documents/00000000-0000-0000-0000-000000000000/blocks"),
+        ("delete", "/documents/00000000-0000-0000-0000-000000000000"),
     ],
 )
 def test_protected_routes_require_a_token(client: TestClient, method: str, path: str) -> None:

@@ -5,14 +5,13 @@ workspace belonging to another user is therefore indistinguishable from one that
 does not exist, which is the behaviour the ownership tests assert.
 """
 
-import uuid
-
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, OwnedWorkspace
 from app.db.models import Workspace
+from app.ingestion.storage import delete_workspace_uploads
 from app.schemas.workspace import WorkspaceCreate, WorkspaceRead, WorkspaceUpdate
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -21,15 +20,6 @@ _NAME_TAKEN = HTTPException(
     status_code=status.HTTP_409_CONFLICT,
     detail="A workspace with that name already exists",
 )
-
-
-def _owned_or_404(db: DbSession, user_id: uuid.UUID, workspace_id: uuid.UUID) -> Workspace:
-    workspace = db.scalar(
-        select(Workspace).where(Workspace.id == workspace_id, Workspace.user_id == user_id)
-    )
-    if workspace is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
-    return workspace
 
 
 @router.get("", response_model=list[WorkspaceRead])
@@ -58,12 +48,10 @@ def create_workspace(payload: WorkspaceCreate, user: CurrentUser, db: DbSession)
 
 @router.patch("/{workspace_id}", response_model=WorkspaceRead)
 def update_workspace(
-    workspace_id: uuid.UUID,
+    workspace: OwnedWorkspace,
     payload: WorkspaceUpdate,
-    user: CurrentUser,
     db: DbSession,
 ) -> Workspace:
-    workspace = _owned_or_404(db, user.id, workspace_id)
     workspace.name = payload.name.strip()
     try:
         db.commit()
@@ -75,7 +63,8 @@ def update_workspace(
 
 
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_workspace(workspace_id: uuid.UUID, user: CurrentUser, db: DbSession) -> None:
-    workspace = _owned_or_404(db, user.id, workspace_id)
+def delete_workspace(workspace: OwnedWorkspace, db: DbSession) -> None:
+    workspace_id = workspace.id
     db.delete(workspace)
     db.commit()
+    delete_workspace_uploads(workspace_id)
