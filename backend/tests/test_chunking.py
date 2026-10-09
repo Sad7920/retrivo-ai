@@ -3,10 +3,10 @@
 import re
 
 from app.core.config import get_settings
-from app.rag.chunking import SourceBlock, TokenCounter, chunk_blocks, get_token_counter
+from app.rag.chunking import Chunk, SourceBlock, TokenCounter, chunk_blocks, get_token_counter
 
 
-def _chunk(blocks: list[SourceBlock], *, namespace: str = "") -> list:
+def _chunk(blocks: list[SourceBlock], *, namespace: str = "") -> list[Chunk]:
     settings = get_settings()
     return chunk_blocks(
         blocks,

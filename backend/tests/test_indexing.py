@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -123,13 +124,21 @@ def test_search_empty_workspace_and_hidden_from_other_users(as_user: AsUser) -> 
     assert empty.status_code == 200
     assert empty.json() == []
     assert authed.get(f"/workspaces/{workspace_id}/search", params={"q": ""}).status_code == 422
+    assert (
+        authed.get(f"/workspaces/{workspace_id}/search", params={"q": "solar", "k": 0}).status_code
+        == 422
+    )
+    assert (
+        authed.get(f"/workspaces/{workspace_id}/search", params={"q": "solar", "k": 21}).status_code
+        == 422
+    )
 
     stranger = as_user("b")
     response = stranger.get(f"/workspaces/{workspace_id}/search", params={"q": "solar"})
     assert response.status_code == 404
 
 
-def test_search_requires_auth(client) -> None:
+def test_search_requires_auth(client: TestClient) -> None:
     response = client.get(
         "/workspaces/00000000-0000-0000-0000-000000000000/search",
         params={"q": "solar"},

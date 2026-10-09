@@ -7,8 +7,10 @@ collection create does not download a second model. Distance is cosine;
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,55 @@ class VectorHit:
     heading_path: str
 
 
+@dataclass(frozen=True)
+class ChunkMetadata:
+    """Scalars stored next to a vector.
+
+    Chroma rejects lists and None. `heading_path` is JSON text, and `page_start`
+    is left out when the chunk has no page.
+    """
+
+    document_id: str
+    chunk_id: str
+    heading_path: str
+    page_start: int | None = None
+
+    def to_chroma(self) -> dict[str, str | int | float | bool]:
+        metadata: dict[str, str | int | float | bool] = {
+            "document_id": self.document_id,
+            "chunk_id": self.chunk_id,
+            "heading_path": self.heading_path,
+        }
+        if self.page_start is not None:
+            metadata["page_start"] = self.page_start
+        return metadata
+
+    @classmethod
+    def from_chunk(
+        cls,
+        document_id: uuid.UUID,
+        chunk_id: str,
+        heading_path: Sequence[str],
+        page_start: int | None,
+    ) -> ChunkMetadata:
+        return cls(
+            document_id=str(document_id),
+            chunk_id=chunk_id,
+            heading_path=json.dumps(list(heading_path)),
+            page_start=page_start,
+        )
+
+    @classmethod
+    def from_chroma(cls, raw: Mapping[str, Any]) -> ChunkMetadata:
+        page = raw.get("page_start")
+        return cls(
+            document_id=str(raw.get("document_id", "")),
+            chunk_id=str(raw.get("chunk_id", "")),
+            heading_path=str(raw.get("heading_path", "[]")),
+            page_start=int(page) if page is not None else None,
+        )
+
+
 class VectorStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self._path = resolve_chroma_path(path)
@@ -45,7 +96,7 @@ class VectorStore:
         ids: list[str],
         embeddings: list[list[float]],
         documents: list[str],
-        metadatas: list[dict[str, str | int | float | bool]],
+        metadatas: Sequence[ChunkMetadata],
     ) -> None:
         """Upsert vectors. Repeating an id replaces the previous vector."""
         if not ids:
@@ -55,7 +106,7 @@ class VectorStore:
             ids=ids,
             embeddings=embeddings,
             documents=documents,
-            metadatas=metadatas,
+            metadatas=[item.to_chroma() for item in metadatas],
         )
 
     def query(self, workspace_id: uuid.UUID, embedding: list[float], k: int) -> list[VectorHit]:
@@ -75,16 +126,15 @@ class VectorStore:
         distances = (result.get("distances") or [[]])[0]
         hits: list[VectorHit] = []
         for index, chunk_id in enumerate(ids):
-            metadata = metadatas[index] or {}
-            page = metadata.get("page_start")
+            metadata = ChunkMetadata.from_chroma(metadatas[index] or {})
             hits.append(
                 VectorHit(
                     chunk_id=str(chunk_id),
                     score=1.0 - float(distances[index]),
-                    document_id=str(metadata.get("document_id", "")),
+                    document_id=metadata.document_id,
                     text=str(documents[index] or ""),
-                    page_start=int(page) if page is not None else None,
-                    heading_path=str(metadata.get("heading_path", "[]")),
+                    page_start=metadata.page_start,
+                    heading_path=metadata.heading_path,
                 )
             )
         return hits

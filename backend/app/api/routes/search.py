@@ -12,23 +12,19 @@ from app.api.deps import DbSession, OwnedWorkspace
 from app.db.models import Chunk, Document
 from app.rag import embeddings
 from app.rag.vector_store import get_vector_store
-from app.schemas.search import SearchHit
+from app.schemas.search import SearchHit, SearchQuery
 
 router = APIRouter(prefix="/workspaces", tags=["search"])
-
-_DEFAULT_K = 5
-_MAX_K = 20
 
 
 @router.get("/{workspace_id}/search", response_model=list[SearchHit])
 def search_workspace(
     workspace: OwnedWorkspace,
     db: DbSession,
-    q: Annotated[str, Query(min_length=1)],
-    k: Annotated[int, Query(ge=1, le=_MAX_K)] = _DEFAULT_K,
+    params: Annotated[SearchQuery, Query()],
 ) -> list[SearchHit]:
-    vector = embeddings.get_embedder().embed_query(q)
-    hits = get_vector_store().query(workspace.id, vector, k)
+    vector = embeddings.get_embedder().embed_query(params.q)
+    hits = get_vector_store().query(workspace.id, vector, params.k)
     if not hits:
         return []
 

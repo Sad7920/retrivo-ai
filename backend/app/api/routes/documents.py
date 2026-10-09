@@ -47,20 +47,13 @@ _BLOCKS_DEFAULT_LIMIT = 50
 _BLOCKS_MAX_LIMIT = 200
 
 
-def _block_count(db: Session, document_id: uuid.UUID) -> int:
+def _count_for_document(
+    db: Session,
+    model: type[DocumentBlock] | type[Chunk],
+    document_id: uuid.UUID,
+) -> int:
     return (
-        db.scalar(
-            select(func.count())
-            .select_from(DocumentBlock)
-            .where(DocumentBlock.document_id == document_id)
-        )
-        or 0
-    )
-
-
-def _chunk_count(db: Session, document_id: uuid.UUID) -> int:
-    return (
-        db.scalar(select(func.count()).select_from(Chunk).where(Chunk.document_id == document_id))
+        db.scalar(select(func.count()).select_from(model).where(model.document_id == document_id))
         or 0
     )
 
@@ -75,8 +68,8 @@ def _to_read(db: Session, document: Document) -> DocumentRead:
         status=document.status,
         error=document.error,
         page_count=document.page_count,
-        block_count=_block_count(db, document.id),
-        chunk_count=_chunk_count(db, document.id),
+        block_count=_count_for_document(db, DocumentBlock, document.id),
+        chunk_count=_count_for_document(db, Chunk, document.id),
         created_at=document.created_at,
     )
 
@@ -234,7 +227,7 @@ def list_blocks(
     limit: Annotated[int, Query(ge=1, le=_BLOCKS_MAX_LIMIT)] = _BLOCKS_DEFAULT_LIMIT,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BlockList:
-    total = _block_count(db, document.id)
+    total = _count_for_document(db, DocumentBlock, document.id)
     blocks = list(
         db.scalars(
             select(DocumentBlock)

@@ -3,7 +3,7 @@
 import uuid
 from pathlib import Path
 
-from app.rag.vector_store import VectorStore
+from app.rag.vector_store import ChunkMetadata, VectorStore
 
 
 def _store(tmp_path: Path) -> tuple[VectorStore, uuid.UUID]:
@@ -18,13 +18,13 @@ def test_query_ranks_cosine_similarity_and_keeps_metadata(tmp_path: Path) -> Non
         embeddings=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         documents=["alpha passage", "beta passage"],
         metadatas=[
-            {
-                "document_id": "doc-a",
-                "chunk_id": "near",
-                "page_start": 4,
-                "heading_path": '["Intro"]',
-            },
-            {"document_id": "doc-b", "chunk_id": "far", "heading_path": "[]"},
+            ChunkMetadata(
+                document_id="doc-a",
+                chunk_id="near",
+                page_start=4,
+                heading_path='["Intro"]',
+            ),
+            ChunkMetadata(document_id="doc-b", chunk_id="far", heading_path="[]"),
         ],
     )
 
@@ -45,7 +45,9 @@ def test_add_is_idempotent(tmp_path: Path) -> None:
         "ids": ["only"],
         "embeddings": [[1.0, 0.0, 0.0]],
         "documents": ["once"],
-        "metadatas": [{"document_id": "doc", "chunk_id": "only", "heading_path": "[]"}],
+        "metadatas": [
+            ChunkMetadata(document_id="doc", chunk_id="only", heading_path="[]"),
+        ],
     }
     store.add(workspace_id, **payload)
     store.add(workspace_id, **payload)
@@ -64,8 +66,8 @@ def test_delete_by_document_leaves_the_other_document(tmp_path: Path) -> None:
         embeddings=[[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         documents=["alpha", "beta"],
         metadatas=[
-            {"document_id": str(doc_a), "chunk_id": "a", "heading_path": "[]"},
-            {"document_id": str(doc_b), "chunk_id": "b", "heading_path": "[]"},
+            ChunkMetadata(document_id=str(doc_a), chunk_id="a", heading_path="[]"),
+            ChunkMetadata(document_id=str(doc_b), chunk_id="b", heading_path="[]"),
         ],
     )
 
@@ -84,14 +86,14 @@ def test_delete_workspace_removes_the_collection(tmp_path: Path) -> None:
         ids=["a"],
         embeddings=[[1.0, 0.0, 0.0]],
         documents=["alpha"],
-        metadatas=[{"document_id": "doc", "chunk_id": "a", "heading_path": "[]"}],
+        metadatas=[ChunkMetadata(document_id="doc", chunk_id="a", heading_path="[]")],
     )
     store.add(
         other,
         ids=["b"],
         embeddings=[[0.0, 1.0, 0.0]],
         documents=["beta"],
-        metadatas=[{"document_id": "doc", "chunk_id": "b", "heading_path": "[]"}],
+        metadatas=[ChunkMetadata(document_id="doc", chunk_id="b", heading_path="[]")],
     )
 
     store.delete_workspace(workspace_id)

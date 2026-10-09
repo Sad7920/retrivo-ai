@@ -8,7 +8,6 @@ the same content-hash chunk ids and nothing is duplicated.
 
 from __future__ import annotations
 
-import json
 import logging
 import time
 import uuid
@@ -24,9 +23,8 @@ from app.ingestion.router import parse_source
 from app.ingestion.schemas import ParsedDocument
 from app.ingestion.storage import read_upload
 from app.rag import embeddings
-from app.rag.chunking import Chunk as RagChunk
 from app.rag.chunking import SourceBlock, chunk_blocks
-from app.rag.vector_store import get_vector_store
+from app.rag.vector_store import ChunkMetadata, get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +151,9 @@ def _index(
     if not chunks:
         raise RuntimeError("Document produced no chunks")
 
+    embed_started = time.perf_counter()
     vectors = embeddings.get_embedder().embed_documents([chunk.text for chunk in chunks])
+    embed_ms = round((time.perf_counter() - embed_started) * 1000)
     if len(vectors) != len(chunks):
         raise RuntimeError("Embedder returned a different number of vectors than chunks")
 
@@ -164,7 +164,15 @@ def _index(
         ids=[chunk.id for chunk in chunks],
         embeddings=vectors,
         documents=[chunk.text for chunk in chunks],
-        metadatas=[_chroma_metadata(document, chunk) for chunk in chunks],
+        metadatas=[
+            ChunkMetadata.from_chunk(
+                document.id,
+                chunk.id,
+                chunk.heading_path,
+                chunk.page_start,
+            )
+            for chunk in chunks
+        ],
     )
 
     db.execute(delete(Chunk).where(Chunk.document_id == document.id))
@@ -192,21 +200,11 @@ def _index(
         "document indexed",
         extra={
             **log_fields,
-            "chunks": len(chunks),
+            "chunk_count": len(chunks),
+            "embed_ms": embed_ms,
             "index_seconds": round(time.perf_counter() - started, 3),
         },
     )
-
-
-def _chroma_metadata(document: Document, chunk: RagChunk) -> dict[str, str | int | float | bool]:
-    metadata: dict[str, str | int | float | bool] = {
-        "document_id": str(document.id),
-        "chunk_id": chunk.id,
-        "heading_path": json.dumps(list(chunk.heading_path)),
-    }
-    if chunk.page_start is not None:
-        metadata["page_start"] = chunk.page_start
-    return metadata
 
 
 def _mark_failed(db: Session, document: Document, message: str) -> None:

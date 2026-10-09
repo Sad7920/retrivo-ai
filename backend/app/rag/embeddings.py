@@ -12,7 +12,7 @@ import threading
 import time
 from typing import Any
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -27,11 +27,20 @@ class Embedder:
         batch_size: int | None = None,
         query_prefix: str | None = None,
     ) -> None:
-        settings = get_settings()
-        self.model_name = model_name or settings.embedding_model
-        self.batch_size = batch_size or settings.embedding_batch_size
+        # Settings (and therefore DATABASE_URL) are read only for values the
+        # caller did not pass, so /eval can construct an Embedder without a DB.
+        settings: Settings | None = None
+
+        def settings_or_load() -> Settings:
+            nonlocal settings
+            if settings is None:
+                settings = get_settings()
+            return settings
+
+        self.model_name = model_name or settings_or_load().embedding_model
+        self.batch_size = batch_size or settings_or_load().embedding_batch_size
         self.query_prefix = (
-            settings.embedding_query_prefix if query_prefix is None else query_prefix
+            settings_or_load().embedding_query_prefix if query_prefix is None else query_prefix
         )
         self._model: Any = None
         self._lock = threading.Lock()

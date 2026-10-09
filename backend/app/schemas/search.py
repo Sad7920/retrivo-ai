@@ -1,6 +1,18 @@
 import uuid
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+# Bounds for the debug search query. Kept as constants so the HTTP contract
+# (default 5, max 20) is not an environment setting.
+SEARCH_DEFAULT_K = 5
+SEARCH_MAX_K = 20
+
+
+class SearchQuery(BaseModel):
+    """Debug search query parameters. `k` is how many nearest chunks to return."""
+
+    q: str = Field(min_length=1)
+    k: int = Field(default=SEARCH_DEFAULT_K, ge=1, le=SEARCH_MAX_K)
 
 
 class SearchHit(BaseModel):
