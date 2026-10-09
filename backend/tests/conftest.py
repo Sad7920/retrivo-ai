@@ -37,7 +37,7 @@ from app.db import session as db_session  # noqa: E402
 from app.db.models import Base, User  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
-from tests.fakes import FakeEmbedder  # noqa: E402
+from tests.fakes import FakeEmbedder, FakeLLMClient  # noqa: E402
 
 USER_A_CLERK_ID = "user_aaaaaaaaaaaaaaaaaaaaaaaa"
 USER_B_CLERK_ID = "user_bbbbbbbbbbbbbbbbbbbbbbbb"
@@ -55,6 +55,37 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) 
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--live",
+        action="store_true",
+        default=False,
+        help="run the test that calls the real Gemini API",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if config.getoption("--live"):
+        return
+    skip_live = pytest.mark.skip(reason="live Gemini test; run with --live")
+    for item in items:
+        if "live" in item.keywords:
+            item.add_marker(skip_live)
+
+
+@pytest.fixture
+def llm(monkeypatch: pytest.MonkeyPatch) -> FakeLLMClient:
+    """The model every test talks to. Request it to change the scripted answer."""
+    fake = FakeLLMClient()
+    monkeypatch.setattr("app.llm.get_llm_client", lambda: fake)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def _install_fake_llm(llm: FakeLLMClient) -> FakeLLMClient:
+    return llm
 
 
 @pytest.fixture(autouse=True)

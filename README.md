@@ -12,12 +12,14 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M1.3.** Workspaces, Clerk auth, document ingestion, and
-local semantic search. Upload a PDF or Markdown file, or a public URL. Parsing
-and embedding run in the background: the document moves to `ready` once its
-chunks are in Postgres and Chroma. `GET /workspaces/{id}/search` is a debug
-endpoint that returns the nearest chunks for a query. Chat arrives in a later
-milestone.
+**Status: milestone M1.4.** Workspaces, Clerk auth, document ingestion, local
+semantic search, and a cited answer. Upload a PDF or Markdown file, or a public
+URL. Parsing and embedding run in the background: the document moves to `ready`
+once its chunks are in Postgres and Chroma. `POST /workspaces/{id}/ask` embeds
+the question, retrieves the nearest chunks, and asks Gemini for an answer that
+cites those chunks. The reply streams as server-sent events, or comes back as
+one JSON body. A question the documents do not support is answered with
+"I do not have enough evidence to answer that."
 
 ---
 
@@ -123,8 +125,9 @@ npm run dev
 ```bash
 # Backend
 cd backend
-uv run alembic upgrade head   # M1.3 adds the chunks table
-uv run pytest          # 69 tests: health, CRUD, parsers, ingestion, chunking, search
+uv run alembic upgrade head   # M1.4 adds conversations and messages
+uv run pytest          # 92 tests; the live Gemini test is skipped
+# uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
 uv run ruff format --check .
 
@@ -153,6 +156,10 @@ npm run build          # includes the TypeScript check
 | GET | `/documents/{id}/blocks` | required | Parsed blocks; `limit` and `offset` |
 | DELETE | `/documents/{id}` | required | Also deletes the document's vectors. 404 if not yours |
 | GET | `/workspaces/{id}/search` | required | Debug semantic search. `q` is required, `k` defaults to 5 (max 20) |
+| POST | `/workspaces/{id}/ask` | required | `{question, conversation_id?, k?}`. JSON, or SSE with `?stream=true` or `Accept: text/event-stream` |
+| GET | `/workspaces/{id}/conversations` | required | Newest first. 404 if the workspace is not yours |
+| GET | `/conversations/{id}/messages` | required | Oldest first. 404 if the conversation is not yours |
+| DELETE | `/conversations/{id}` | required | 404 if it is not yours |
 
 File uploads are stored under `backend/data/uploads/{workspace_id}/`. Parsing
 and indexing run after the response: the create call returns `status: pending`,
@@ -170,6 +177,39 @@ by 100 (`CHUNK_TARGET_TOKENS`, `CHUNK_MAX_TOKENS`, `CHUNK_OVERLAP_TOKENS`).
 Blocks under 50 tokens are merged with a neighbour in the same section
 (`CHUNK_MIN_TOKENS`). Embeddings use `BAAI/bge-small-en-v1.5`
 (`EMBEDDING_MODEL`); only queries receive the BGE instruction prefix.
+
+Answers use Gemini. Set `GEMINI_API_KEY` and, if you want a different model,
+`GEMINI_MODEL` (default `gemini-3.8-flash`). A request times out after
+`GEMINI_TIMEOUT_SECONDS` (default 30). A 429 or 5xx is retried
+`GEMINI_MAX_RETRIES` times (default 3) with exponential backoff. The retrieval
+depth is `RETRIEVAL_K` (default 5); a request can pass a smaller `k`, up to 20.
+Follow-up questions are rewritten into a standalone query using the last
+`CONVERSATION_HISTORY_MESSAGES` (default 6) before retrieval. The answer itself
+is generated only from the retrieved chunks. Each citation includes the chunk
+text and its page or heading. A `[n]` marker that was not in the retrieved set
+is removed before the answer is stored or streamed.
+
+JSON ask:
+
+```bash
+curl -sS -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/ask" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the solar rebate?"}'
+```
+
+Streaming ask (`curl -N` prints each event as it arrives):
+
+```bash
+curl -N -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/ask?stream=true" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is the solar rebate?"}'
+```
+
+Events are `retrieval`, `token`, `citations`, `done`, and `error`. A rate limit
+is HTTP 429 with `{"detail":"The model is rate limited, try again shortly."}`,
+or an `error` event with that sentence if the stream has already started.
 
 To try URL ingest against a real docs page (needs a Clerk session token):
 

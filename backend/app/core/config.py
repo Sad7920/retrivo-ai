@@ -53,6 +53,20 @@ class Settings(BaseSettings):
     # Persistent Chroma directory. One collection per workspace lives under it.
     chroma_dir: str = Field(default="data/chroma", alias="CHROMA_DIR")
 
+    # How many chunks to retrieve for an answer. A request can override this, up to 20.
+    retrieval_k: int = Field(default=5, alias="RETRIEVAL_K", ge=1, le=20)
+    # Prior turns passed to the follow-up rewrite. The answer itself does not see them.
+    conversation_history_messages: int = Field(
+        default=6, alias="CONVERSATION_HISTORY_MESSAGES", ge=0
+    )
+
+    gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")
+    gemini_timeout_seconds: float = Field(default=30.0, alias="GEMINI_TIMEOUT_SECONDS", gt=0)
+    # Retries after the first attempt, on 429 and 5xx only.
+    gemini_max_retries: int = Field(default=3, alias="GEMINI_MAX_RETRIES", ge=0)
+    gemini_retry_base_seconds: float = Field(default=0.5, alias="GEMINI_RETRY_BASE_SECONDS", gt=0)
+
     @model_validator(mode="after")
     def _chunk_bounds(self) -> Self:
         if not self.chunk_min_tokens < self.chunk_target_tokens <= self.chunk_max_tokens:

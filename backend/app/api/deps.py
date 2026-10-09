@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.db.models import Document, User, Workspace
+from app.db.models import Conversation, Document, User, Workspace
 from app.db.session import get_db
 
 logger = logging.getLogger(__name__)
@@ -179,5 +179,21 @@ def get_owned_document(
     return document
 
 
+def get_owned_conversation(
+    conversation_id: uuid.UUID,
+    user: CurrentUser,
+    db: DbSession,
+) -> Conversation:
+    conversation = db.scalar(
+        select(Conversation)
+        .join(Workspace)
+        .where(Conversation.id == conversation_id, Workspace.user_id == user.id)
+    )
+    if conversation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+    return conversation
+
+
 OwnedWorkspace = Annotated[Workspace, Depends(get_owned_workspace)]
 OwnedDocument = Annotated[Document, Depends(get_owned_document)]
+OwnedConversation = Annotated[Conversation, Depends(get_owned_conversation)]

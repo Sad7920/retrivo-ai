@@ -211,3 +211,23 @@ time here. `tests/test_auth.py::test_unreachable_jwks_is_503_not_401` pins it.
 
 **Cost.** Anything that chunks from the database alone, without re-parsing, cannot tell code from prose. The ingestion task always re-parses, so the flag is present on the path that writes chunks.
 
+---
+
+## 2026-10-09 — M1.4: Gemini retries live in our client, and history is only a rewrite
+
+**Context.** `google-genai` 2.29 retries only when `HttpRetryOptions` is set, and `HttpOptions.timeout` is milliseconds. The ask endpoint also had to use prior turns somehow. Stuffing the whole transcript into the answer prompt would change what gets retrieved.
+
+**Decision.** Disable the SDK retry (`attempts=1`) and retry 429/5xx here with exponential backoff and jitter. A 429 that survives that becomes `LLMRateLimitError` and a 429 response whose body is the fixed sentence, never the provider payload. Conversation history is sent only to a short rewrite call that turns a follow-up into a standalone query; retrieval and the answer prompt both use that query. The answer and rewrite instructions stay as constants in `app/rag/prompts.py` until M2.4. If nothing is retrieved, the API returns "I do not have enough evidence to answer that." and does not call the model.
+
+**Cost.** We own the retry loop, and a follow-up costs a second model call. The answer model does not see the earlier wording, so a rewrite that drops a detail will retrieve the wrong chunks.
+
+---
+
+## 2026-10-09 — Default Gemini model is gemini-3.8-flash
+
+**Context.** A live ask returned 404. The provider body says `models/gemini-2.5-flash` is no longer available to new users and names `models/gemini-3.8-flash` as the replacement. `generate_content` on that model still works with the existing client.
+
+**Decision.** The default `GEMINI_MODEL` is `gemini-3.8-flash`. An explicit env value still overrides it.
+
+**Cost.** Anyone who pinned `gemini-2.5-flash` in `.env` will keep getting that 404 until they change it.
+

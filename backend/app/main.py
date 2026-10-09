@@ -1,9 +1,11 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from app.api.routes import documents, health, me, search, workspaces
+from app.api.routes import ask, conversations, documents, health, me, search, workspaces
 from app.core.config import get_settings
 from app.core.logging import configure_logging
+from app.llm.types import LLMError, LLMRateLimitError, LLMUnavailableError
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -28,3 +30,21 @@ app.include_router(workspaces.router)
 app.include_router(search.router)
 app.include_router(documents.workspace_router)
 app.include_router(documents.router)
+app.include_router(ask.router)
+app.include_router(conversations.workspace_router)
+app.include_router(conversations.router)
+
+
+@app.exception_handler(LLMRateLimitError)
+async def llm_rate_limited(_request: Request, exc: LLMRateLimitError) -> JSONResponse:
+    return JSONResponse(status_code=429, content={"detail": str(exc)})
+
+
+@app.exception_handler(LLMUnavailableError)
+async def llm_unavailable(_request: Request, exc: LLMUnavailableError) -> JSONResponse:
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
+
+@app.exception_handler(LLMError)
+async def llm_failed(_request: Request, exc: LLMError) -> JSONResponse:
+    return JSONResponse(status_code=502, content={"detail": str(exc)})
