@@ -1,8 +1,8 @@
-import { cn } from "cn";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { ApiProblem } from "@/components/app/api-problem";
+import { WorkspaceView } from "@/components/workspace/workspace-view";
 import { getWorkspaces } from "@/lib/api-server";
 
 type Params = PageProps<"/app/w/[id]">["params"];
@@ -17,18 +17,13 @@ export default function WorkspacePage({ params }: PageProps<"/app/w/[id]">) {
 
 async function WorkspaceDetail({ params }: { params: Params }) {
   const { id } = await params;
-
-  // The sidebar already loaded this list, and `getWorkspaces` is cached per
-  // request, so resolving the name here costs no extra call.
   const result = await getWorkspaces();
 
   if (!result.ok) {
     return (
-      <Shell title="Workspace">
-        <div className="col-span-full px-6 py-8">
-          <ApiProblem result={result} />
-        </div>
-      </Shell>
+      <div className="px-6 py-8 pt-16 md:pt-8">
+        <ApiProblem result={result} />
+      </div>
     );
   }
 
@@ -36,49 +31,23 @@ async function WorkspaceDetail({ params }: { params: Params }) {
   if (!workspace) notFound();
 
   return (
-    <Shell title={workspace.name}>
-      <Placeholder heading="Documents" className="border-b lg:border-r lg:border-b-0">
-        Uploading and ingestion arrive in the next milestone.
-      </Placeholder>
-      <Placeholder heading="Chat">Asking questions arrives once retrieval is in place.</Placeholder>
-    </Shell>
-  );
-}
-
-function Shell({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="flex min-h-dvh flex-col">
-      <header className="border-b border-border px-6 py-4 pt-16 md:pt-4">
-        <h1 className="font-display text-[22px] text-foreground">{title}</h1>
-      </header>
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">{children}</div>
-    </div>
-  );
-}
-
-function Placeholder({
-  heading,
-  className,
-  children,
-}: {
-  heading: string;
-  className?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className={cn("flex-1 border-border px-6 py-8", className)}>
-      <h2 className="text-label text-subtle-foreground">{heading}</h2>
-      <p className="mt-3 text-sm text-muted-foreground">{children}</p>
-    </section>
+    <Suspense fallback={<WorkspaceSkeleton />}>
+      <WorkspaceView workspaceId={workspace.id} workspaceName={workspace.name} />
+    </Suspense>
   );
 }
 
 function WorkspaceSkeleton() {
   return (
-    <div className="flex min-h-dvh flex-col" aria-hidden>
-      <header className="border-b border-border px-6 py-4 pt-16 md:pt-4">
-        <div className="h-6.5 w-48 animate-pulse rounded-row bg-veil" />
-      </header>
+    <div className="flex h-full min-h-0" aria-hidden>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="h-14 border-b border-border" />
+        <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-4 px-4 py-8">
+          <div className="h-8 w-48 animate-pulse rounded-row bg-veil" />
+          <div className="h-24 animate-pulse rounded-row bg-veil" />
+        </div>
+      </div>
+      <div className="hidden w-[380px] border-l border-border lg:block" />
     </div>
   );
 }

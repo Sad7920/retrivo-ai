@@ -3,19 +3,27 @@ import { Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 
-export type DocumentStatus = "ready" | "processing" | "failed";
+export type DocumentStatus = "pending" | "parsed" | "ready" | "processing" | "failed";
 
 const LABELS: Record<DocumentStatus, string> = {
+  pending: "Pending",
+  parsed: "Parsed",
   ready: "Ready",
   processing: "Processing",
   failed: "Failed",
 };
 
 const VARIANTS = {
+  pending: "muted",
+  parsed: "muted",
   ready: "success",
   processing: "muted",
   failed: "error",
 } as const;
+
+function isBusy(status: DocumentStatus): boolean {
+  return status === "pending" || status === "parsed" || status === "processing";
+}
 
 /**
  * Always a glyph plus text, never colour alone, so the state survives
@@ -30,7 +38,7 @@ export function StatusBadge({
 }) {
   return (
     <Badge variant={VARIANTS[status]} className={cn("gap-1.5", className)}>
-      {status === "processing" ? (
+      {isBusy(status) ? (
         <Loader2 className="size-3 animate-spin" aria-hidden />
       ) : (
         <span

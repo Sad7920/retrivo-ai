@@ -11,7 +11,7 @@ export const metadata = { title: "Workspaces — Retrivo AI" };
 
 export default function WorkspacesPage() {
   return (
-    <main className="mx-auto w-full max-w-5xl px-6 py-10 pt-16 md:pt-10">
+    <main className="mx-auto h-full w-full max-w-5xl overflow-y-auto px-6 py-10 pt-16 md:pt-10">
       <Suspense fallback={<WorkspaceGridSkeleton />}>
         <Workspaces />
       </Suspense>

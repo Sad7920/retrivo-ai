@@ -231,3 +231,23 @@ time here. `tests/test_auth.py::test_unreachable_jwks_is_503_not_401` pins it.
 
 **Cost.** Anyone who pinned `gemini-2.5-flash` in `.env` will keep getting that 404 until they change it.
 
+---
+
+## 2026-10-09 — M1.5: Answers stream with fetch, and the open chat lives in the query string
+
+**Context.** The ask endpoint streams server-sent events, but the browser's `EventSource` cannot set an `Authorization` header, and the API only accepts a Clerk bearer token. Conversations already persist on the server. The UI also had to show upload progress, which `fetch` does not report.
+
+**Decision.** Stream with `fetch` and a `ReadableStream`, and parse the `event:` / `data:` frames locally. The open conversation is `?c=` on the workspace URL, so a refresh reloads that thread. File upload uses `XMLHttpRequest` so the dialog can show progress. `pending` and `parsed` reuse the processing badge (spinner, muted tint) with their own labels. When the stored answer is exactly "I do not have enough evidence to answer that.", the UI shows the amber refusal card; the closest passages are the chunks from the `retrieval` event, which are not stored on the message, so they are only present for the live turn.
+
+**Cost.** A second client transport exists beside `fetch` for uploads. After a refresh, a refusal no longer lists the closest passages unless the user asks again.
+
+---
+
+## 2026-10-09 — Assistant answers render as Markdown
+
+**Context.** The model writes lists and emphasis (`* **Architecture:**`), and the answer view printed that source in one `<p>`. Citation markers like `[1][2]` are also markdown reference-link syntax, so a parser can swallow them.
+
+**Decision.** Render assistant text with `react-markdown` and `remark-gfm`. Markers are replaced with sentinels before parsing and turned back into citation chips afterwards. Fenced code keeps the original `[n]` text. Headings inside an answer stay Inter at 18px or below, weight 500.
+
+**Cost.** A half-finished `**` while tokens are still streaming can flash as raw asterisks until the closing marker arrives.
+

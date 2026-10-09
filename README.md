@@ -12,14 +12,14 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M1.4.** Workspaces, Clerk auth, document ingestion, local
-semantic search, and a cited answer. Upload a PDF or Markdown file, or a public
-URL. Parsing and embedding run in the background: the document moves to `ready`
-once its chunks are in Postgres and Chroma. `POST /workspaces/{id}/ask` embeds
-the question, retrieves the nearest chunks, and asks Gemini for an answer that
-cites those chunks. The reply streams as server-sent events, or comes back as
-one JSON body. A question the documents do not support is answered with
-"I do not have enough evidence to answer that."
+**Status: milestone M1.5.** Workspaces, Clerk auth, document ingestion, local
+semantic search, a cited answer, and the workspace UI. Upload a PDF or Markdown
+file, or a public URL, from `/app/w/{id}`. Parsing and embedding run in the
+background: the document moves to `ready` once its chunks are in Postgres and
+Chroma. Asking a question streams the answer over server-sent events; each
+`[n]` marker is a citation chip that opens the supporting chunk. A question the
+documents do not support is answered with "I do not have enough evidence to
+answer that."
 
 ---
 
@@ -135,7 +135,16 @@ uv run ruff format --check .
 cd frontend
 npm run lint
 npm run build          # includes the TypeScript check
+npm test               # Vitest: citations, source panel, composer
+npm run test:e2e       # Playwright smoke: landing page and the sign-in redirect
 ```
+
+The Playwright run needs a Chromium binary the first time:
+`npx playwright install chromium`. It does not sign in. The workspace itself
+is exercised by hand: upload a PDF, a Markdown file, and a URL, wait until
+each badge says Ready, ask a question, and open a citation. Refreshing the
+page keeps the conversation, because it is stored on the API and selected
+with `?c=`.
 
 ---
 

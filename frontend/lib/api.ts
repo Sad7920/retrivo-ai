@@ -4,6 +4,9 @@
  * The transport takes a token rather than fetching one, so the same code path
  * serves both runtimes: `serverApi()` reads it from Clerk's `auth()` in a
  * server component, `useApi()` reads it from `useAuth()` in the browser.
+ *
+ * Streaming answers use `fetch` and a `ReadableStream`. `EventSource` cannot
+ * send the Clerk bearer token.
  */
 
 export type Workspace = {
@@ -20,6 +23,88 @@ export type CurrentUser = {
   created_at: string;
 };
 
+export type SourceType = "pdf" | "markdown" | "web";
+
+export type DocumentStatus = "pending" | "parsed" | "ready" | "failed";
+
+export type WorkspaceDocument = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  source_type: SourceType;
+  source_uri: string | null;
+  status: DocumentStatus;
+  error: string | null;
+  page_count: number | null;
+  block_count: number;
+  chunk_count: number;
+  created_at: string;
+};
+
+export type Citation = {
+  index: number;
+  chunk_id: string;
+  document_id: string;
+  document_name: string;
+  source_type: SourceType;
+  page_start: number | null;
+  page_end: number | null;
+  heading_path: string[];
+  paragraph_start: number;
+  paragraph_end: number;
+  text: string;
+  source_uri: string | null;
+};
+
+export type RetrievedSource = Citation & { score: number };
+
+export type Conversation = {
+  id: string;
+  workspace_id: string;
+  title: string;
+  created_at: string;
+};
+
+export type MessageRole = "user" | "assistant";
+
+export type TokenUsage = {
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+};
+
+export type ChatMessage = {
+  id: string;
+  conversation_id: string;
+  role: MessageRole;
+  content: string;
+  citations: Citation[] | null;
+  latency_ms: number | null;
+  token_usage: TokenUsage | null;
+  created_at: string;
+};
+
+export type RetrievalEvent = {
+  conversation_id: string;
+  query: string;
+  chunks: RetrievedSource[];
+};
+
+export type AskStreamEvent =
+  | { event: "retrieval"; data: RetrievalEvent }
+  | { event: "token"; data: { text: string } }
+  | { event: "citations"; data: { citations: Citation[] } }
+  | {
+      event: "done";
+      data: {
+        conversation_id: string;
+        message_id: string;
+        latency_ms: number;
+        usage: TokenUsage | null;
+        model: string | null;
+      };
+    }
+  | { event: "error"; data: { message: string } };
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -28,6 +113,14 @@ export class ApiError extends Error {
     super(message);
     this.name = "ApiError";
   }
+}
+
+export function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+export function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof ApiError ? error.message : fallback;
 }
 
 /** The 409 message is the same for create and rename. */
@@ -45,6 +138,7 @@ type RequestOptions = {
   token: string | null;
   /** Server components opt out of caching; the browser never caches these. */
   cache?: RequestCache;
+  signal?: AbortSignal;
 };
 
 async function request<T>(path: string, options: RequestOptions): Promise<T> {
@@ -57,6 +151,7 @@ async function request<T>(path: string, options: RequestOptions): Promise<T> {
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     cache: options.cache ?? "no-store",
+    signal: options.signal,
   });
 
   if (!response.ok) {
@@ -70,11 +165,138 @@ async function request<T>(path: string, options: RequestOptions): Promise<T> {
 async function readError(response: Response): Promise<string> {
   try {
     const payload = (await response.json()) as { detail?: unknown };
-    if (typeof payload.detail === "string") return payload.detail;
+    const message = detailMessage(payload.detail);
+    if (message) return message;
   } catch {
     // Fall through to the generic message below.
   }
   return `Request failed with status ${response.status}`;
+}
+
+function detailMessage(detail: unknown): string | null {
+  if (typeof detail === "string" && detail.trim()) return detail;
+  if (detail && typeof detail === "object" && "message" in detail) {
+    const message = (detail as { message?: unknown }).message;
+    if (typeof message === "string" && message.trim()) return message;
+  }
+  if (Array.isArray(detail)) {
+    const first = detail[0] as { msg?: unknown } | undefined;
+    if (typeof first?.msg === "string" && first.msg.trim()) return first.msg;
+  }
+  return null;
+}
+
+type UploadOptions = {
+  onProgress?: (ratio: number) => void;
+  signal?: AbortSignal;
+};
+
+function uploadForm<T>(
+  path: string,
+  file: File,
+  token: string | null,
+  options?: UploadOptions
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${BASE_URL}${path}`);
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.setRequestHeader("Accept", "application/json");
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) options?.onProgress?.(event.loaded / event.total);
+    };
+
+    const fail = (error: unknown) => reject(error);
+    xhr.onabort = () => fail(new DOMException("Aborted", "AbortError"));
+    xhr.onerror = () => fail(new ApiError(0, "Could not reach the API."));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(JSON.parse(xhr.responseText) as T);
+        return;
+      }
+      let message = `Request failed with status ${xhr.status}`;
+      try {
+        const payload = JSON.parse(xhr.responseText) as { detail?: unknown };
+        message = detailMessage(payload.detail) ?? message;
+      } catch {
+        // Keep the status message.
+      }
+      fail(new ApiError(xhr.status, message));
+    };
+
+    options?.signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    if (options?.signal?.aborted) {
+      xhr.abort();
+      return;
+    }
+
+    const body = new FormData();
+    body.append("file", file);
+    xhr.send(body);
+  });
+}
+
+type SseFrame = { event: string; data: string };
+
+export function drainSse(buffer: string): { events: SseFrame[]; rest: string } {
+  const parts = buffer.split("\n\n");
+  const rest = parts.pop() ?? "";
+  const events: SseFrame[] = [];
+  for (const part of parts) {
+    const frame = parseFrame(part);
+    if (frame) events.push(frame);
+  }
+  return { events, rest };
+}
+
+function parseFrame(part: string): SseFrame | null {
+  let event = "message";
+  const data: string[] = [];
+  for (const line of part.split("\n")) {
+    if (!line || line.startsWith(":")) continue;
+    if (line.startsWith("event:")) event = line.slice(6).trim();
+    else if (line.startsWith("data:")) data.push(line.slice(5).trim());
+  }
+  if (data.length === 0) return null;
+  return { event, data: data.join("\n") };
+}
+
+const ASK_EVENTS = new Set(["retrieval", "token", "citations", "done", "error"]);
+
+async function readAskStream(
+  response: Response,
+  onEvent: (event: AskStreamEvent) => void
+): Promise<void> {
+  if (!response.body) {
+    throw new ApiError(response.status, "The answer stream was empty.");
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");
+      const drained = drainSse(buffer);
+      buffer = drained.rest;
+      for (const frame of drained.events) emitAskEvent(frame, onEvent);
+    }
+    buffer += decoder.decode().replace(/\r/g, "");
+    if (buffer.trim()) {
+      const drained = drainSse(`${buffer}\n\n`);
+      for (const frame of drained.events) emitAskEvent(frame, onEvent);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function emitAskEvent(frame: SseFrame, onEvent: (event: AskStreamEvent) => void) {
+  if (!ASK_EVENTS.has(frame.event)) return;
+  const data: unknown = JSON.parse(frame.data);
+  onEvent({ event: frame.event, data } as AskStreamEvent);
 }
 
 /** The endpoint surface, bound to a token. */
@@ -92,6 +314,55 @@ export function createApiClient(token: string | null) {
 
     deleteWorkspace: (id: string) =>
       request<void>(`/workspaces/${id}`, { method: "DELETE", token }),
+
+    listDocuments: (workspaceId: string) =>
+      request<WorkspaceDocument[]>(`/workspaces/${workspaceId}/documents`, { token }),
+
+    uploadDocument: (workspaceId: string, file: File, options?: UploadOptions) =>
+      uploadForm<WorkspaceDocument>(`/workspaces/${workspaceId}/documents`, file, token, options),
+
+    ingestUrl: (workspaceId: string, url: string) =>
+      request<WorkspaceDocument>(`/workspaces/${workspaceId}/documents/url`, {
+        method: "POST",
+        body: { url },
+        token,
+      }),
+
+    deleteDocument: (id: string) => request<void>(`/documents/${id}`, { method: "DELETE", token }),
+
+    listConversations: (workspaceId: string) =>
+      request<Conversation[]>(`/workspaces/${workspaceId}/conversations`, { token }),
+
+    listMessages: (conversationId: string) =>
+      request<ChatMessage[]>(`/conversations/${conversationId}/messages`, { token }),
+
+    deleteConversation: (id: string) =>
+      request<void>(`/conversations/${id}`, { method: "DELETE", token }),
+
+    askStream: async (
+      workspaceId: string,
+      body: { question: string; conversation_id?: string | null },
+      onEvent: (event: AskStreamEvent) => void,
+      signal?: AbortSignal
+    ) => {
+      const headers: Record<string, string> = {
+        Accept: "text/event-stream",
+        "Content-Type": "application/json",
+      };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const response = await fetch(`${BASE_URL}/workspaces/${workspaceId}/ask?stream=true`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          question: body.question,
+          conversation_id: body.conversation_id ?? null,
+        }),
+        cache: "no-store",
+        signal,
+      });
+      if (!response.ok) throw new ApiError(response.status, await readError(response));
+      await readAskStream(response, onEvent);
+    },
   };
 }
 

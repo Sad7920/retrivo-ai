@@ -2,24 +2,32 @@
 
 import { UserButton } from "@clerk/nextjs";
 import { cn } from "cn";
-import { Menu, Plus } from "lucide-react";
+import { Menu, Plus, SquarePen, Trash2 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 
 import { NewWorkspaceDialog } from "@/components/app/new-workspace-dialog";
+import { useWorkspace } from "@/components/app/workspace-context";
 import { Wordmark } from "@/components/retrivo/wordmark";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import type { Workspace } from "@/lib/api";
+import { errorMessage, type Workspace } from "@/lib/api";
+import { ConfirmDelete } from "@/components/workspace/confirm-delete";
 
-function SidebarBody({ workspaces }: { workspaces: Workspace[] }) {
+function SidebarBody({
+  workspaces,
+  onNavigate,
+}: {
+  workspaces: Workspace[];
+  onNavigate: () => void;
+}) {
   const pathname = usePathname();
 
   return (
-    <div className="flex h-full flex-col gap-4 p-3">
-      <Wordmark href="/app" className="px-2 py-1" />
+    <div className="flex h-full min-h-0 flex-col gap-4 p-3">
+      <Wordmark href="/app" onClick={onNavigate} className="px-2 py-1" />
 
       <NewWorkspaceDialog
         trigger={
@@ -30,7 +38,7 @@ function SidebarBody({ workspaces }: { workspaces: Workspace[] }) {
         }
       />
 
-      <nav className="min-h-0 flex-1 overflow-y-auto" aria-label="Workspaces">
+      <nav className="flex min-h-0 flex-1 flex-col overflow-y-auto" aria-label="Workspaces">
         <p className="text-label px-2 pb-2 text-subtle-foreground">Workspaces</p>
 
         {workspaces.length === 0 ? (
@@ -45,10 +53,11 @@ function SidebarBody({ workspaces }: { workspaces: Workspace[] }) {
                 <li key={workspace.id}>
                   <Link
                     href={href}
+                    onClick={onNavigate}
                     aria-current={isActive ? "page" : undefined}
                     className={cn(
                       "block truncate rounded-row px-2 py-1.5 text-sm transition-colors",
-                      "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary",
+                      "focus-ring",
                       isActive
                         ? "bg-primary-tint font-medium text-link"
                         : "text-muted-foreground hover:bg-veil hover:text-foreground"
@@ -56,6 +65,11 @@ function SidebarBody({ workspaces }: { workspaces: Workspace[] }) {
                   >
                     {workspace.name}
                   </Link>
+                  {isActive && (
+                    <Suspense fallback={<ConversationSkeleton />}>
+                      <ConversationList workspaceId={workspace.id} onNavigate={onNavigate} />
+                    </Suspense>
+                  )}
                 </li>
               );
             })}
@@ -71,16 +85,131 @@ function SidebarBody({ workspaces }: { workspaces: Workspace[] }) {
   );
 }
 
+function ConversationList({
+  workspaceId,
+  onNavigate,
+}: {
+  workspaceId: string;
+  onNavigate: () => void;
+}) {
+  const searchParams = useSearchParams();
+  const activeId = searchParams.get("c");
+  const {
+    conversations,
+    conversationsLoading,
+    conversationsError,
+    deleteConversation,
+    requestNewChat,
+    notify,
+  } = useWorkspace();
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      const id = pendingDelete.id;
+      await deleteConversation(id);
+      setPendingDelete(null);
+      if (id === activeId) requestNewChat();
+    } catch (error) {
+      notify(errorMessage(error, "Could not delete that chat."));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="mt-1 mb-2 ml-2 flex flex-col gap-0.5 border-l border-border pl-2">
+      <button
+        type="button"
+        onClick={() => {
+          requestNewChat();
+          onNavigate();
+        }}
+        className="focus-ring flex items-center gap-2 rounded-row px-2 py-1.5 text-left text-sm text-muted-foreground hover:bg-veil hover:text-foreground"
+      >
+        <SquarePen className="size-4" aria-hidden />
+        New chat
+      </button>
+
+      {conversationsLoading && conversations.length === 0 ? (
+        <ConversationSkeleton />
+      ) : conversationsError && conversations.length === 0 ? (
+        <p className="px-2 py-1 text-xs text-error">{conversationsError}</p>
+      ) : (
+        <ul className="flex flex-col gap-0.5">
+          {conversations.map((conversation) => {
+            const active = conversation.id === activeId;
+            return (
+              <li key={conversation.id} className="flex items-center gap-0.5">
+                <Link
+                  href={`/app/w/${workspaceId}?c=${conversation.id}`}
+                  onClick={onNavigate}
+                  title={conversation.title}
+                  aria-current={active ? "page" : undefined}
+                  className={cn(
+                    "focus-ring block min-w-0 flex-1 truncate rounded-row px-2 py-1.5 text-sm",
+                    active
+                      ? "bg-primary-tint font-medium text-link"
+                      : "text-muted-foreground hover:bg-veil hover:text-foreground"
+                  )}
+                >
+                  {conversation.title}
+                </Link>
+                <button
+                  type="button"
+                  aria-label={`Delete ${conversation.title}`}
+                  onClick={() => setPendingDelete({ id: conversation.id, title: conversation.title })}
+                  className="focus-ring shrink-0 rounded-row p-1.5 text-subtle-foreground hover:bg-veil hover:text-foreground"
+                >
+                  <Trash2 className="size-3.5" aria-hidden />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <ConfirmDelete
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title="Delete this chat?"
+        description={
+          pendingDelete
+            ? `“${pendingDelete.title}” will be removed from this workspace.`
+            : "This chat will be removed from this workspace."
+        }
+        confirmLabel="Delete chat"
+        pending={deleting}
+        onConfirm={() => void confirmDelete()}
+      />
+    </div>
+  );
+}
+
+function ConversationSkeleton() {
+  return (
+    <div className="flex flex-col gap-1 px-2 py-1" aria-hidden>
+      <div className="h-7 animate-pulse rounded-row bg-veil" />
+      <div className="h-7 animate-pulse rounded-row bg-veil" />
+    </div>
+  );
+}
+
 export function Sidebar({ workspaces }: { workspaces: Workspace[] }) {
   const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
 
   return (
     <>
-      <aside className="hidden w-[260px] shrink-0 border-r border-border bg-sidebar md:block">
-        <SidebarBody workspaces={workspaces} />
+      <aside className="hidden h-full w-[260px] shrink-0 border-r border-border bg-sidebar md:block">
+        <SidebarBody workspaces={workspaces} onNavigate={close} />
       </aside>
 
-      {/* On mobile the sidebar becomes a sheet. */}
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetTrigger asChild>
           <Button
@@ -94,7 +223,7 @@ export function Sidebar({ workspaces }: { workspaces: Workspace[] }) {
         </SheetTrigger>
         <SheetContent side="left" className="w-[260px] bg-sidebar p-0">
           <SheetTitle className="sr-only">Navigation</SheetTitle>
-          <SidebarBody workspaces={workspaces} />
+          <SidebarBody workspaces={workspaces} onNavigate={close} />
         </SheetContent>
       </Sheet>
     </>
