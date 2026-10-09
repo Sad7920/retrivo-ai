@@ -30,9 +30,10 @@ def test_upload_pdf_sets_one_based_page_numbers(as_user: AsUser) -> None:
     fetched = client.get(f"/documents/{document_id}")
     assert fetched.status_code == 200
     body = fetched.json()
-    assert body["status"] == "parsed"
+    assert body["status"] == "ready"
     assert body["page_count"] == 2
     assert body["block_count"] == 3
+    assert body["chunk_count"] > 0
 
     blocks = client.get(f"/documents/{document_id}/blocks").json()["items"]
     assert [block["page"] for block in blocks] == [1, 1, 2]
@@ -51,7 +52,8 @@ def test_upload_markdown_sets_heading_path(as_user: AsUser) -> None:
     document_id = created.json()["id"]
 
     fetched = client.get(f"/documents/{document_id}")
-    assert fetched.json()["status"] == "parsed"
+    assert fetched.json()["status"] == "ready"
+    assert fetched.json()["chunk_count"] > 0
 
     blocks = client.get(f"/documents/{document_id}/blocks").json()["items"]
     heading_paths = [tuple(block["heading_path"]) for block in blocks]
@@ -75,8 +77,9 @@ def test_url_ingest_uses_html_heading_path(
     document_id = created.json()["id"]
 
     fetched = client.get(f"/documents/{document_id}")
-    assert fetched.json()["status"] == "parsed"
+    assert fetched.json()["status"] == "ready"
     assert fetched.json()["source_type"] == "web"
+    assert fetched.json()["chunk_count"] > 0
 
     blocks = client.get(f"/documents/{document_id}/blocks").json()["items"]
     assert ["Routing", "Dynamic Routes"] in [block["heading_path"] for block in blocks]
@@ -127,6 +130,7 @@ def test_scanned_pdf_sets_failed_status(as_user: AsUser) -> None:
 
     fetched = client.get(f"/documents/{document_id}")
     assert fetched.json()["status"] == "failed"
+    assert fetched.json()["chunk_count"] == 0
     assert "scanned PDFs are not supported yet" in fetched.json()["error"]
 
 

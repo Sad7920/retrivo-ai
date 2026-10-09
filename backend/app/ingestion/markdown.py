@@ -48,7 +48,7 @@ def _blocks_from_markdown(text: str, *, source_uri: str | None) -> list[ParsedBl
     index_by_path: dict[tuple[str, ...], int] = {}
     i = 0
 
-    def emit(body: str) -> None:
+    def emit(body: str, *, is_code: bool = False) -> None:
         body = body.strip("\n")
         if not body.strip():
             return
@@ -63,6 +63,7 @@ def _blocks_from_markdown(text: str, *, source_uri: str | None) -> list[ParsedBl
                 paragraph_index=index,
                 heading_path=path,
                 source_uri=source_uri,
+                is_code=is_code,
             )
         )
 
@@ -81,7 +82,7 @@ def _blocks_from_markdown(text: str, *, source_uri: str | None) -> list[ParsedBl
                     break
                 code_lines.append(lines[i])
                 i += 1
-            emit("\n".join(code_lines))
+            emit("\n".join(code_lines), is_code=True)
             continue
 
         heading = _ATX_HEADING.match(line)

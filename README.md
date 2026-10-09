@@ -12,10 +12,12 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M1.2.** Workspaces, Clerk auth, and document ingestion.
-Upload a PDF or Markdown file, or a public URL; parsing runs in the background
-and stores citation-ready blocks (page numbers, heading paths, paragraph index).
-Retrieval and chat arrive in later milestones.
+**Status: milestone M1.3.** Workspaces, Clerk auth, document ingestion, and
+local semantic search. Upload a PDF or Markdown file, or a public URL. Parsing
+and embedding run in the background: the document moves to `ready` once its
+chunks are in Postgres and Chroma. `GET /workspaces/{id}/search` is a debug
+endpoint that returns the nearest chunks for a query. Chat arrives in a later
+milestone.
 
 ---
 
@@ -71,6 +73,15 @@ postgresql+psycopg://USER:PASSWORD@HOST.neon.tech/neondb?sslmode=require
 `CLERK_JWKS_URL` is your Frontend API URL with `/.well-known/jwks.json` appended.
 `CLERK_ISSUER` is the same URL with no trailing slash.
 
+The first time a document is indexed, the backend downloads
+`BAAI/bge-small-en-v1.5` from Hugging Face (about 130 MB of weights, plus the
+tokenizer). The files land in the Hugging Face cache, `~/.cache/huggingface`
+by default, and are not downloaded again. Set `HF_HOME` to put that cache
+somewhere else. Chunking uses the same model's tokenizer, which arrives with
+the download. After the files are cached, ingestion and `/search` run locally
+and do not call an embeddings API. The same download happens the first time
+you run `uv run pytest`, because the indexing test loads the real model.
+
 ### 3. Frontend
 
 ```bash
@@ -112,8 +123,8 @@ npm run dev
 ```bash
 # Backend
 cd backend
-uv run alembic upgrade head   # M1.2 adds documents + document_blocks
-uv run pytest          # 51 tests: health, CRUD, parsers, document API, SSRF, 401s
+uv run alembic upgrade head   # M1.3 adds the chunks table
+uv run pytest          # 69 tests: health, CRUD, parsers, ingestion, chunking, search
 uv run ruff check .
 uv run ruff format --check .
 
@@ -134,24 +145,31 @@ npm run build          # includes the TypeScript check
 | GET | `/workspaces` | required | Only your own |
 | POST | `/workspaces` | required | 409 if the name is already yours |
 | PATCH | `/workspaces/{id}` | required | 404 if not yours |
-| DELETE | `/workspaces/{id}` | required | 404 if not yours |
+| DELETE | `/workspaces/{id}` | required | Removes the Chroma collection. 404 if not yours |
 | POST | `/workspaces/{id}/documents` | required | Multipart file (`.pdf`, `.md`, `.markdown`). 409 on duplicate content |
 | POST | `/workspaces/{id}/documents/url` | required | `{url}`. Private/loopback/link-local hosts are 400 |
 | GET | `/workspaces/{id}/documents` | required | Documents in that workspace |
-| GET | `/documents/{id}` | required | Includes `block_count`. 404 if not yours |
+| GET | `/documents/{id}` | required | Includes `block_count` and `chunk_count`. 404 if not yours |
 | GET | `/documents/{id}/blocks` | required | Parsed blocks; `limit` and `offset` |
-| DELETE | `/documents/{id}` | required | 404 if not yours |
+| DELETE | `/documents/{id}` | required | Also deletes the document's vectors. 404 if not yours |
+| GET | `/workspaces/{id}/search` | required | Debug semantic search. `q` is required, `k` defaults to 5 (max 20) |
 
 File uploads are stored under `backend/data/uploads/{workspace_id}/`. Parsing
-runs after the response: the create call returns `status: pending`, then a GET
-shows `parsed` or `failed`. A scanned PDF fails with
-`"scanned PDFs are not supported yet"`.
+and indexing run after the response: the create call returns `status: pending`,
+then a GET shows `ready` or `failed`. Chunks are stored in Postgres and in
+Chroma at `backend/data/chroma` (one cosine collection per workspace). Deleting
+a document removes its vectors; deleting a workspace removes the collection.
+A scanned PDF fails with `"scanned PDFs are not supported yet"`.
 
 Defaults, all overridable in `backend/.env`: uploads and fetched pages are
 capped at 20 MiB (`MAX_UPLOAD_BYTES`, `FETCH_MAX_BYTES`). A URL fetch times out
 after 15 seconds (`FETCH_TIMEOUT_SECONDS`), follows at most 5 redirects
 (`FETCH_MAX_REDIRECTS`), and sends `RetrivoAI/0.1 (document-ingestion)` as
-`FETCH_USER_AGENT`.
+`FETCH_USER_AGENT`. Chunks target 600 BGE tokens, never exceed 800, and overlap
+by 100 (`CHUNK_TARGET_TOKENS`, `CHUNK_MAX_TOKENS`, `CHUNK_OVERLAP_TOKENS`).
+Blocks under 50 tokens are merged with a neighbour in the same section
+(`CHUNK_MIN_TOKENS`). Embeddings use `BAAI/bge-small-en-v1.5`
+(`EMBEDDING_MODEL`); only queries receive the BGE instruction prefix.
 
 To try URL ingest against a real docs page (needs a Clerk session token):
 

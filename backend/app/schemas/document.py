@@ -22,6 +22,7 @@ class DocumentRead(BaseModel):
     error: str | None
     page_count: int | None
     block_count: int
+    chunk_count: int
     created_at: datetime
 
 

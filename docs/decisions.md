@@ -170,3 +170,44 @@ time here. `tests/test_auth.py::test_unreachable_jwks_is_503_not_401` pins it.
 **Decision.** Reject anything that is not globally routable after `getaddrinfo`, re-check every redirect hop, and connect with httpx as usual. Tests cover localhost, link-local and RFC1918 literals.
 
 **Cost.** A resolver that answers a public A record first and a private one on the second lookup could still sneak through. Honest residual risk for a portfolio project; IP pinning can land later without changing the API.
+
+---
+
+## 2026-10-09 — M1.3: Chunk ids are a content hash, and re-ingest keeps block ids
+
+**Context.** Chunks need a stable primary key so indexing a document twice does not duplicate rows, and citations can point at the same chunk after a retry. A random UUID would change every run.
+
+**Decision.** The chunk id is the SHA-256 of the document id plus the chunk text, heading, page range, paragraph range, and source block ids. Re-ingest updates `document_blocks` in place by ordinal, so those block ids stay put when the parse is unchanged. Chroma `add` upserts on that id. The hash includes the document id so two workspaces can hold the same paragraph without colliding.
+
+**Cost.** Editing a block changes every later chunk id that includes it. That is the right outcome: the citation target changed. A tokenizer change would also change ids, which forces a re-index.
+
+---
+
+## 2026-10-09 — M1.3: Chroma stores our vectors in cosine space
+
+**Context.** Chroma can embed on write with its default ONNX model. We already embed with BGE, and the milestone asks for cosine space and a similarity score.
+
+**Decision.** Collections are created with `embedding_function=None` and `hnsw.space=cosine`, one collection per workspace (`w` plus the workspace UUID hex). `VectorStore.query` returns `1 - distance`, so a higher score is a closer chunk. Metadata that Chroma cannot store as a list (`heading_path`) is JSON text; `page_start` is omitted when the chunk has no page.
+
+**Cost.** We own the embedding step, including the first-run Hugging Face download. Chroma will not re-embed if we forget to pass vectors; the call fails instead of silently using another model.
+
+---
+
+## 2026-10-09 — M1.3: `parsed` is committed before `ready`
+
+**Context.** Embedding can fail after a parse has already succeeded (model download, out of memory). The milestone's final status is `ready`, but the blocks are useful on their own.
+
+**Decision.** The background task commits `parsed` and the blocks first, then chunks, embeds, writes Chroma and `chunks`, and commits `ready`. An indexing error sets `failed` and leaves the blocks in place. `chunks.heading_path` is JSONB on Postgres and JSON on SQLite, same dialect-neutral stance as M1.1.
+
+**Cost.** A crash between the Chroma write and the Postgres commit can leave vectors without chunk rows until the task runs again. Search ignores a vector whose chunk row is missing. Re-running ingestion deletes and rewrites both sides.
+
+---
+
+## 2026-10-09 — M1.3: Code blocks are flagged in memory, not in a column
+
+**Context.** The chunker must keep fenced code intact instead of splitting on periods. The parsed block is the natural place to remember that, and the chunks table in the milestone has no such column.
+
+**Decision.** `ParsedBlock.is_code` is set by the markdown parser and read by the pipeline while the parse result is still in memory. It is not stored on `document_blocks`. A code block under 800 tokens stays one piece; a longer one is split on tokens, not sentences. Prose over the max is split on `.`/`!`/`?` plus whitespace first. Abbreviations can break early; the token window is the backstop.
+
+**Cost.** Anything that chunks from the database alone, without re-parsing, cannot tell code from prose. The ingestion task always re-parses, so the flag is present on the path that writes chunks.
+

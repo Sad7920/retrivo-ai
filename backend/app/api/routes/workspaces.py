@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import CurrentUser, DbSession, OwnedWorkspace
 from app.db.models import Workspace
 from app.ingestion.storage import delete_workspace_uploads
+from app.rag.vector_store import get_vector_store
 from app.schemas.workspace import WorkspaceCreate, WorkspaceRead, WorkspaceUpdate
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -65,6 +66,7 @@ def update_workspace(
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_workspace(workspace: OwnedWorkspace, db: DbSession) -> None:
     workspace_id = workspace.id
+    get_vector_store().delete_workspace(workspace_id)
     db.delete(workspace)
     db.commit()
     delete_workspace_uploads(workspace_id)

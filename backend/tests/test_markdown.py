@@ -21,6 +21,10 @@ def test_heading_path_and_code_fence_and_front_matter() -> None:
         "Dynamic Routes",
     ]
     assert by_text["app/blog/[slug]/page.tsx"] == ["Routing", "Dynamic Routes"]
+    code = next(block for block in parsed.blocks if block.text == "app/blog/[slug]/page.tsx")
+    assert code.is_code is True
+    prose = next(block for block in parsed.blocks if block.text.startswith("Routing maps"))
+    assert prose.is_code is False
     assert by_text["Catch-all segments match nested paths under a single route."] == [
         "Routing",
         "Dynamic Routes",

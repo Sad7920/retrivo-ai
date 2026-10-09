@@ -21,6 +21,12 @@ dependencies = [
     "lxml>=6.1.3",
     # FastAPI needs this to parse multipart uploads.
     "python-multipart>=0.0.12",
+    # Local BGE embeddings and the per-workspace Chroma index.
+    "chromadb>=1.5.9",
+    "sentence-transformers>=6.1.0",
+    # Chunking imports the tokenizer directly. sentence-transformers pulls it
+    # in too; it is declared here so that import is not accidental.
+    "transformers>=5.19.0",
 ]
 
 [dependency-groups]

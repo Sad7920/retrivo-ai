@@ -1,8 +1,9 @@
 """Application settings, read once from the environment at import time."""
 
 from functools import lru_cache
+from typing import Self
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +34,32 @@ class Settings(BaseSettings):
         default="RetrivoAI/0.1 (document-ingestion)",
         alias="FETCH_USER_AGENT",
     )
+
+    # Token budgets for the chunker. The tokenizer is the embedding model's,
+    # so these are BGE tokens, not words.
+    chunk_target_tokens: int = Field(default=600, alias="CHUNK_TARGET_TOKENS", gt=0)
+    chunk_max_tokens: int = Field(default=800, alias="CHUNK_MAX_TOKENS", gt=0)
+    chunk_overlap_tokens: int = Field(default=100, alias="CHUNK_OVERLAP_TOKENS", ge=0)
+    chunk_min_tokens: int = Field(default=50, alias="CHUNK_MIN_TOKENS", gt=0)
+
+    embedding_model: str = Field(default="BAAI/bge-small-en-v1.5", alias="EMBEDDING_MODEL")
+    embedding_batch_size: int = Field(default=32, alias="EMBEDDING_BATCH_SIZE", gt=0)
+    # BGE retrieval instruction. Applied to queries only, never to documents.
+    embedding_query_prefix: str = Field(
+        default="Represent this sentence for searching relevant passages: ",
+        alias="EMBEDDING_QUERY_PREFIX",
+    )
+
+    # Persistent Chroma directory. One collection per workspace lives under it.
+    chroma_dir: str = Field(default="data/chroma", alias="CHROMA_DIR")
+
+    @model_validator(mode="after")
+    def _chunk_bounds(self) -> Self:
+        if not self.chunk_min_tokens < self.chunk_target_tokens <= self.chunk_max_tokens:
+            raise ValueError("chunk token settings must satisfy min < target <= max")
+        if self.chunk_overlap_tokens >= self.chunk_target_tokens:
+            raise ValueError("chunk overlap must be smaller than the target size")
+        return self
 
     @field_validator("clerk_issuer")
     @classmethod

@@ -23,6 +23,8 @@ os.environ.setdefault("CLERK_JWKS_URL", "https://example.clerk.accounts.dev/.wel
 os.environ.setdefault("CLERK_ISSUER", "https://example.clerk.accounts.dev")
 os.environ.setdefault("FRONTEND_ORIGIN", "http://localhost:3000")
 os.environ.setdefault("APP_VERSION", "0.1.0-test")
+os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, event  # noqa: E402
@@ -35,6 +37,7 @@ from app.db import session as db_session  # noqa: E402
 from app.db.models import Base, User  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from tests.fakes import FakeEmbedder  # noqa: E402
 
 USER_A_CLERK_ID = "user_aaaaaaaaaaaaaaaaaaaaaaaa"
 USER_B_CLERK_ID = "user_bbbbbbbbbbbbbbbbbbbbbbbb"
@@ -57,7 +60,12 @@ def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) 
 @pytest.fixture(autouse=True)
 def _upload_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("CHROMA_DIR", str(tmp_path / "chroma"))
     get_settings.cache_clear()
+    # Hash vectors, so document tests never download the embedding weights.
+    # The semantic-search test patches this back to the real embedder.
+    fake = FakeEmbedder()
+    monkeypatch.setattr("app.rag.embeddings.get_embedder", lambda: fake)
 
 
 @pytest.fixture

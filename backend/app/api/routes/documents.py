@@ -1,7 +1,7 @@
 """Document upload, URL ingest, listing, inspection and deletion.
 
-Parse runs in a FastAPI background task after the row is committed as `pending`.
-A workspace you do not own is 404, same as a missing one.
+Indexing runs in a FastAPI background task after the row is committed as
+`pending`. A workspace you do not own is 404, same as a missing one.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import DbSession, OwnedDocument, OwnedWorkspace
 from app.core.config import Settings, get_settings
-from app.db.models import Document, DocumentBlock, DocumentStatus, SourceType
+from app.db.models import Chunk, Document, DocumentBlock, DocumentStatus, SourceType
 from app.ingestion.exceptions import UnsafeURLError
 from app.ingestion.ssrf import validate_url
 from app.ingestion.storage import (
@@ -37,6 +37,7 @@ from app.ingestion.storage import (
     sha256_hex,
 )
 from app.ingestion.tasks import parse_document_task
+from app.rag.vector_store import get_vector_store
 from app.schemas.document import BlockList, BlockRead, DocumentRead, DuplicateDocument, UrlIngest
 
 workspace_router = APIRouter(prefix="/workspaces/{workspace_id}/documents", tags=["documents"])
@@ -57,6 +58,13 @@ def _block_count(db: Session, document_id: uuid.UUID) -> int:
     )
 
 
+def _chunk_count(db: Session, document_id: uuid.UUID) -> int:
+    return (
+        db.scalar(select(func.count()).select_from(Chunk).where(Chunk.document_id == document_id))
+        or 0
+    )
+
+
 def _to_read(db: Session, document: Document) -> DocumentRead:
     return DocumentRead(
         id=document.id,
@@ -68,6 +76,7 @@ def _to_read(db: Session, document: Document) -> DocumentRead:
         error=document.error,
         page_count=document.page_count,
         block_count=_block_count(db, document.id),
+        chunk_count=_chunk_count(db, document.id),
         created_at=document.created_at,
     )
 
@@ -246,6 +255,9 @@ def list_blocks(
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_document(document: OwnedDocument, db: DbSession) -> None:
     storage_path = document.storage_path
+    workspace_id = document.workspace_id
+    document_id = document.id
+    get_vector_store().delete_by_document(workspace_id, document_id)
     db.delete(document)
     db.commit()
     delete_upload(storage_path)
