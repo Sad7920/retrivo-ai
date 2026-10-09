@@ -4,8 +4,8 @@ import { useId } from "react";
 
 import { DocumentList } from "@/components/workspace/document-list";
 import { SourcePanel } from "@/components/workspace/source-panel";
+import { UnderlineTab } from "@/components/workspace/underline-tab";
 import type { Citation, WorkspaceDocument } from "@/lib/api";
-import { cn } from "cn";
 
 export type PanelTab = "sources" | "documents";
 
@@ -40,22 +40,24 @@ export function WorkspacePanel({
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
       <div role="tablist" aria-label="Workspace details" className="flex shrink-0 border-b border-border px-3 pr-12">
-        <PanelTab
+        <UnderlineTab
           id={`${baseId}-sources`}
           panelId={panelId}
+          density="regular"
           active={tab === "sources"}
           onClick={() => onTabChange("sources")}
         >
           Sources
-        </PanelTab>
-        <PanelTab
+        </UnderlineTab>
+        <UnderlineTab
           id={`${baseId}-documents`}
           panelId={panelId}
+          density="regular"
           active={tab === "documents"}
           onClick={() => onTabChange("documents")}
         >
           Documents
-        </PanelTab>
+        </UnderlineTab>
       </div>
       <div
         role="tabpanel"
@@ -77,38 +79,5 @@ export function WorkspacePanel({
         )}
       </div>
     </div>
-  );
-}
-
-function PanelTab({
-  id,
-  panelId,
-  active,
-  onClick,
-  children,
-}: {
-  id: string;
-  panelId: string;
-  active: boolean;
-  onClick: () => void;
-  children: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      id={id}
-      aria-selected={active}
-      aria-controls={panelId}
-      onClick={onClick}
-      className={cn(
-        "focus-ring -mb-px border-b-2 px-3 py-3 text-sm",
-        active
-          ? "border-primary font-medium text-link"
-          : "border-transparent text-muted-foreground hover:text-foreground"
-      )}
-    >
-      {children}
-    </button>
   );
 }

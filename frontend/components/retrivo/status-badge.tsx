@@ -2,8 +2,10 @@ import { cn } from "cn";
 import { Loader2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import type { DocumentStatus as ApiDocumentStatus } from "@/lib/api";
 
-export type DocumentStatus = "pending" | "parsed" | "ready" | "processing" | "failed";
+/** The API reports `pending` and `parsed`. `processing` is the design-system label for the same busy state. */
+export type DocumentStatus = ApiDocumentStatus | "processing";
 
 const LABELS: Record<DocumentStatus, string> = {
   pending: "Pending",

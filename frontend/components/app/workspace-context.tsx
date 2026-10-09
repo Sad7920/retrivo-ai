@@ -9,6 +9,7 @@ import {
   type Conversation,
   type WorkspaceDocument,
 } from "@/lib/api";
+import { useDocumentStatusPolling } from "@/components/app/use-document-status";
 import { useApi } from "@/lib/use-api";
 
 type WorkspaceContextValue = {
@@ -126,16 +127,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [getApi, workspaceId]);
 
   const fetched = workspaceId !== null && fetchedFor === workspaceId;
-  const needsPoll =
-    fetched && documents.some((document) => document.status === "pending" || document.status === "parsed");
-
-  useEffect(() => {
-    if (!workspaceId || !needsPoll) return;
-    const timer = window.setInterval(() => {
-      void refreshDocuments();
-    }, 2000);
-    return () => window.clearInterval(timer);
-  }, [needsPoll, refreshDocuments, workspaceId]);
+  useDocumentStatusPolling(workspaceId, documents, fetched, refreshDocuments);
 
   const value = useMemo(() => {
     const documentsLoading = workspaceId !== null && !fetched;

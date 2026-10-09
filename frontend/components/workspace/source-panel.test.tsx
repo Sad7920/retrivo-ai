@@ -54,5 +54,6 @@ describe("SourcePanel", () => {
     expect(screen.getByText("SECTION Learn › Describing the UI · PARAGRAPH 1–3")).toBeVisible();
     const link = screen.getByRole("link", { name: "https://react.dev/learn" });
     expect(link).toHaveAttribute("href", "https://react.dev/learn");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 });

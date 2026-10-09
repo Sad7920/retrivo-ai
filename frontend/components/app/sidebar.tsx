@@ -1,6 +1,7 @@
 "use client";
 
 import { UserButton } from "@clerk/nextjs";
+import { cva } from "class-variance-authority";
 import { cn } from "cn";
 import { Menu, Plus, SquarePen, Trash2 } from "lucide-react";
 import Link from "next/link";
@@ -15,6 +16,15 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { errorMessage, type Workspace } from "@/lib/api";
 import { ConfirmDelete } from "@/components/workspace/confirm-delete";
+
+const sidebarLink = cva("focus-ring block truncate rounded-row px-2 py-1.5 text-sm", {
+  variants: {
+    active: {
+      true: "bg-primary-tint font-medium text-link",
+      false: "text-muted-foreground hover:bg-veil hover:text-foreground",
+    },
+  },
+});
 
 function SidebarBody({
   workspaces,
@@ -55,13 +65,7 @@ function SidebarBody({
                     href={href}
                     onClick={onNavigate}
                     aria-current={isActive ? "page" : undefined}
-                    className={cn(
-                      "block truncate rounded-row px-2 py-1.5 text-sm transition-colors",
-                      "focus-ring",
-                      isActive
-                        ? "bg-primary-tint font-medium text-link"
-                        : "text-muted-foreground hover:bg-veil hover:text-foreground"
-                    )}
+                    className={cn(sidebarLink({ active: isActive }), "transition-colors")}
                   >
                     {workspace.name}
                   </Link>
@@ -149,12 +153,7 @@ function ConversationList({
                   onClick={onNavigate}
                   title={conversation.title}
                   aria-current={active ? "page" : undefined}
-                  className={cn(
-                    "focus-ring block min-w-0 flex-1 truncate rounded-row px-2 py-1.5 text-sm",
-                    active
-                      ? "bg-primary-tint font-medium text-link"
-                      : "text-muted-foreground hover:bg-veil hover:text-foreground"
-                  )}
+                  className={cn(sidebarLink({ active }), "min-w-0 flex-1")}
                 >
                   {conversation.title}
                 </Link>

@@ -135,7 +135,7 @@ uv run ruff format --check .
 cd frontend
 npm run lint
 npm run build          # includes the TypeScript check
-npm test               # Vitest: citations, source panel, composer
+npm test               # Vitest: citations, chips, source panel, composer, stream reducer
 npm run test:e2e       # Playwright smoke: landing page and the sign-in redirect
 ```
 

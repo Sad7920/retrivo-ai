@@ -1,5 +1,3 @@
-"use client";
-
 import { Sidebar } from "@/components/app/sidebar";
 import { WorkspaceProvider } from "@/components/app/workspace-context";
 import type { Workspace } from "@/lib/api";

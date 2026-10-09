@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -13,12 +13,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError, errorMessage, isAbortError } from "@/lib/api";
-import { useApi } from "@/lib/use-api";
-import { validatePageUrl, validateUpload } from "@/lib/upload-file";
+import { UnderlineTab } from "@/components/workspace/underline-tab";
+import { useUploadForm } from "@/components/workspace/use-upload-form";
 import { cn } from "cn";
-
-type UploadTab = "file" | "url";
 
 export function UploadDialog({
   open,
@@ -31,99 +28,28 @@ export function UploadDialog({
   workspaceId: string;
   onUploaded: () => void;
 }) {
-  const getApi = useApi();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const abortRef = useRef<AbortController | null>(null);
-
-  const [tab, setTab] = useState<UploadTab>("file");
-  const [file, setFile] = useState<File | null>(null);
-  const [url, setUrl] = useState("");
-  const [dragging, setDragging] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-
-  function reset() {
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setFile(null);
-    setUrl("");
-    setProgress(null);
-    setError(null);
-    setPending(false);
-    setDragging(false);
-    if (fileRef.current) fileRef.current.value = "";
-  }
-
-  function close(next: boolean) {
-    if (!next) reset();
-    onOpenChange(next);
-  }
-
-  function chooseFile(next: File | null) {
-    if (!next) return;
-    const problem = validateUpload(next);
-    setError(problem);
-    setFile(problem ? null : next);
-    setProgress(null);
-  }
-
-  async function submit() {
-    setError(null);
-    if (tab === "file") {
-      if (!file) {
-        setError("Choose a PDF or Markdown file.");
-        return;
-      }
-      const problem = validateUpload(file);
-      if (problem) {
-        setError(problem);
-        return;
-      }
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setPending(true);
-      setProgress(0);
-      try {
-        const api = await getApi();
-        await api.uploadDocument(workspaceId, file, {
-          signal: controller.signal,
-          onProgress: setProgress,
-        });
-        reset();
-        onOpenChange(false);
-        onUploaded();
-      } catch (cause) {
-        if (isAbortError(cause)) return;
-        setProgress(null);
-        setError(uploadError(cause));
-      } finally {
-        setPending(false);
-      }
-      return;
-    }
-
-    const problem = validatePageUrl(url);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    setPending(true);
-    try {
-      const api = await getApi();
-      await api.ingestUrl(workspaceId, url.trim());
-      reset();
-      onOpenChange(false);
-      onUploaded();
-    } catch (cause) {
-      setError(uploadError(cause));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  const fileReady = tab === "file" && file !== null;
-  const urlReady = tab === "url" && url.trim().length > 0;
+  const {
+    tab,
+    setTab,
+    file,
+    setFile,
+    url,
+    setUrl,
+    dragging,
+    setDragging,
+    progress,
+    error,
+    setError,
+    pending,
+    fileRef,
+    close,
+    chooseFile,
+    submit,
+    fileReady,
+    urlReady,
+  } = useUploadForm(workspaceId, onOpenChange, onUploaded);
+  const baseId = useId();
+  const panelId = `${baseId}-panel`;
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -136,16 +62,33 @@ export function UploadDialog({
         </DialogHeader>
 
         <div role="tablist" aria-label="How to add a document" className="flex border-b border-border">
-          <PanelTab active={tab === "file"} onClick={() => setTab("file")}>
+          <UnderlineTab
+            id={`${baseId}-file`}
+            panelId={panelId}
+            density="compact"
+            active={tab === "file"}
+            onClick={() => setTab("file")}
+          >
             File
-          </PanelTab>
-          <PanelTab active={tab === "url"} onClick={() => setTab("url")}>
+          </UnderlineTab>
+          <UnderlineTab
+            id={`${baseId}-url`}
+            panelId={panelId}
+            density="compact"
+            active={tab === "url"}
+            onClick={() => setTab("url")}
+          >
             URL
-          </PanelTab>
+          </UnderlineTab>
         </div>
 
         {tab === "file" ? (
-          <div className="flex flex-col gap-3">
+          <div
+            role="tabpanel"
+            id={panelId}
+            aria-labelledby={`${baseId}-file`}
+            className="flex flex-col gap-3"
+          >
             <button
               type="button"
               onClick={() => fileRef.current?.click()}
@@ -196,7 +139,12 @@ export function UploadDialog({
             )}
           </div>
         ) : (
-          <div className="flex flex-col gap-2">
+          <div
+            role="tabpanel"
+            id={panelId}
+            aria-labelledby={`${baseId}-url`}
+            className="flex flex-col gap-2"
+          >
             <Label htmlFor="document-url">Page URL</Label>
             <Input
               id="document-url"
@@ -216,43 +164,15 @@ export function UploadDialog({
           <Button type="button" variant="secondary" onClick={() => close(false)} disabled={pending}>
             Cancel
           </Button>
-          <Button type="button" onClick={() => void submit()} disabled={pending || (tab === "file" ? !fileReady : !urlReady)}>
+          <Button
+            type="button"
+            onClick={() => void submit()}
+            disabled={pending || (tab === "file" ? !fileReady : !urlReady)}
+          >
             {pending ? "Adding…" : tab === "file" ? "Upload" : "Add page"}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   );
-}
-
-function PanelTab({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={onClick}
-      className={cn(
-        "focus-ring -mb-px border-b-2 px-3 py-2 text-sm",
-        active ? "border-primary font-medium text-link" : "border-transparent text-muted-foreground hover:text-foreground"
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-function uploadError(cause: unknown): string {
-  if (cause instanceof ApiError && cause.status === 409) {
-    return "This document is already in the workspace.";
-  }
-  return errorMessage(cause, "The document could not be added. Check that the API is running.");
 }

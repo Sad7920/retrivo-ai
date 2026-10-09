@@ -37,4 +37,10 @@ describe("parseCitations", () => {
   it("returns nothing for an empty string", () => {
     expect(parseCitations("")).toEqual([]);
   });
+
+  it("leaves brackets that are not citation indexes as text", () => {
+    expect(parseCitations("See [note] and [1, two].")).toEqual([
+      { type: "text", text: "See [note] and [1, two]." },
+    ]);
+  });
 });

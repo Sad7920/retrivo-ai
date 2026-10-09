@@ -173,15 +173,18 @@ async function readError(response: Response): Promise<string> {
   return `Request failed with status ${response.status}`;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function detailMessage(detail: unknown): string | null {
   if (typeof detail === "string" && detail.trim()) return detail;
-  if (detail && typeof detail === "object" && "message" in detail) {
-    const message = (detail as { message?: unknown }).message;
-    if (typeof message === "string" && message.trim()) return message;
+  if (isRecord(detail) && typeof detail.message === "string" && detail.message.trim()) {
+    return detail.message;
   }
-  if (Array.isArray(detail)) {
-    const first = detail[0] as { msg?: unknown } | undefined;
-    if (typeof first?.msg === "string" && first.msg.trim()) return first.msg;
+  if (Array.isArray(detail) && isRecord(detail[0]) && typeof detail[0].msg === "string") {
+    const message = detail[0].msg;
+    if (message.trim()) return message;
   }
   return null;
 }
@@ -262,7 +265,13 @@ function parseFrame(part: string): SseFrame | null {
   return { event, data: data.join("\n") };
 }
 
-const ASK_EVENTS = new Set(["retrieval", "token", "citations", "done", "error"]);
+const ASK_EVENTS = ["retrieval", "token", "citations", "done", "error"] as const;
+type AskEventName = (typeof ASK_EVENTS)[number];
+const ASK_EVENT_SET = new Set<string>(ASK_EVENTS);
+
+function isAskEventName(event: string): event is AskEventName {
+  return ASK_EVENT_SET.has(event);
+}
 
 async function readAskStream(
   response: Response,
@@ -294,9 +303,42 @@ async function readAskStream(
 }
 
 function emitAskEvent(frame: SseFrame, onEvent: (event: AskStreamEvent) => void) {
-  if (!ASK_EVENTS.has(frame.event)) return;
+  if (!isAskEventName(frame.event)) return;
   const data: unknown = JSON.parse(frame.data);
-  onEvent({ event: frame.event, data } as AskStreamEvent);
+  onEvent(decodeAskEvent(frame.event, data));
+}
+
+/**
+ * Known event names become the discriminated union. Unknown names are dropped
+ * by the caller. `retrieval`, `citations`, and `done` keep the parsed object;
+ * `retract` (M2.3) and `debug` (M2.5) can be added as another switch arm.
+ */
+function decodeAskEvent(event: AskEventName, data: unknown): AskStreamEvent {
+  if (!isRecord(data)) throw new TypeError(`Malformed ${event} event`);
+  switch (event) {
+    case "token":
+      if (typeof data.text !== "string") throw new TypeError("Malformed token event");
+      return { event, data: { text: data.text } };
+    case "error":
+      if (typeof data.message !== "string") throw new TypeError("Malformed error event");
+      return { event, data: { message: data.message } };
+    case "citations":
+      if (!Array.isArray(data.citations)) throw new TypeError("Malformed citations event");
+      return { event, data: { citations: data.citations as Citation[] } };
+    case "retrieval":
+      return { event, data: data as RetrievalEvent };
+    case "done":
+      return {
+        event,
+        data: data as {
+          conversation_id: string;
+          message_id: string;
+          latency_ms: number;
+          usage: TokenUsage | null;
+          model: string | null;
+        },
+      };
+  }
 }
 
 /** The endpoint surface, bound to a token. */

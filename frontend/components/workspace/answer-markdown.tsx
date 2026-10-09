@@ -29,7 +29,7 @@ const InCodeBlock = createContext(false);
  * Swap citation markers for tokens the markdown parser will leave alone.
  * [1][2] would otherwise be read as a reference link and disappear.
  */
-export function shieldCitations(text: string): string {
+function shieldCitations(text: string): string {
   return parseCitations(text)
     .map((segment) =>
       segment.type === "text" ? segment.text : segment.indexes.map((index) => `⟦cite:${index}⟧`).join("")
@@ -118,18 +118,18 @@ const components: Components = {
       href={href}
       className="text-link underline decoration-primary-border underline-offset-2 hover:decoration-link"
       target="_blank"
-      rel="noreferrer"
+      rel="noopener noreferrer"
     >
       <Inline>{children}</Inline>
     </a>
   ),
   h1: ({ children }) => (
-    <h2 className="text-[18px] leading-snug font-medium tracking-[-0.01em]">
+    <h2 className="text-lg leading-snug font-medium tracking-[-0.01em]">
       <Inline>{children}</Inline>
     </h2>
   ),
   h2: ({ children }) => (
-    <h2 className="text-[18px] leading-snug font-medium tracking-[-0.01em]">
+    <h2 className="text-lg leading-snug font-medium tracking-[-0.01em]">
       <Inline>{children}</Inline>
     </h2>
   ),

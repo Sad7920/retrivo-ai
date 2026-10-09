@@ -43,7 +43,7 @@ export function formatDocumentCaption(document: WorkspaceDocument): string {
   return date;
 }
 
-export function formatAddedDate(iso: string): string {
+function formatAddedDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   return new Intl.DateTimeFormat("en-US", {

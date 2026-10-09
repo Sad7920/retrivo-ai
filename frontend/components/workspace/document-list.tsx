@@ -1,5 +1,3 @@
-"use client";
-
 import { FileText, FileType, Globe, Trash2 } from "lucide-react";
 import type { ComponentType } from "react";
 

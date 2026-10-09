@@ -67,7 +67,7 @@ export function SourcePanel({
               <a
                 href={citation.source_uri}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 className="focus-ring mt-2 block truncate rounded-pill text-sm text-link underline-offset-4 hover:underline"
               >
                 {citation.source_uri}
