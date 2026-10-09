@@ -126,7 +126,7 @@ npm run dev
 # Backend
 cd backend
 uv run alembic upgrade head   # M1.4 adds conversations and messages
-uv run pytest          # 92 tests; the live Gemini test is skipped
+uv run pytest          # 93 tests; the live Gemini test is skipped
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
 uv run ruff format --check .
@@ -181,7 +181,10 @@ Blocks under 50 tokens are merged with a neighbour in the same section
 Answers use Gemini. Set `GEMINI_API_KEY` and, if you want a different model,
 `GEMINI_MODEL` (default `gemini-3.8-flash`). A request times out after
 `GEMINI_TIMEOUT_SECONDS` (default 30). A 429 or 5xx is retried
-`GEMINI_MAX_RETRIES` times (default 3) with exponential backoff. The retrieval
+`GEMINI_MAX_RETRIES` times (default 3) with exponential backoff and jitter
+(`GEMINI_RETRY_BASE_SECONDS`, default 0.5). The Gemini free tier returns 429
+often; once those retries are spent the API answers with a fixed sentence and
+does not pass through the provider's error body. The retrieval
 depth is `RETRIEVAL_K` (default 5); a request can pass a smaller `k`, up to 20.
 Follow-up questions are rewritten into a standalone query using the last
 `CONVERSATION_HISTORY_MESSAGES` (default 6) before retrieval. The answer itself
@@ -208,8 +211,10 @@ curl -N -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/ask?stream=true" 
 ```
 
 Events are `retrieval`, `token`, `citations`, `done`, and `error`. A rate limit
-is HTTP 429 with `{"detail":"The model is rate limited, try again shortly."}`,
-or an `error` event with that sentence if the stream has already started.
+that survives the retries is HTTP 429 with
+`{"detail":"The model is rate limited, try again shortly."}`, or an `error`
+event with that sentence if the stream has already started. It is not a stack
+trace.
 
 To try URL ingest against a real docs page (needs a Clerk session token):
 

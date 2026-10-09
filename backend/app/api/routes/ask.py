@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api.deps import DbSession, OwnedWorkspace
@@ -22,12 +23,22 @@ from app.rag.answer import (
     new_conversation,
     prepare_turn,
 )
-from app.rag.citations import SourceChunk
+from app.rag.citations import SourceChunk, citation_dict
 from app.schemas.ask import (
+    SSE_CITATIONS,
+    SSE_DONE,
+    SSE_ERROR,
+    SSE_RETRIEVAL,
+    SSE_TOKEN,
     AskRequest,
     AskResponse,
     CitationRead,
+    CitationsEvent,
+    DoneEvent,
+    ErrorEvent,
+    RetrievalEvent,
     RetrievedSourceRead,
+    TokenEvent,
     TokenUsageRead,
 )
 
@@ -37,6 +48,13 @@ _SSE_HEADERS = {
     "Cache-Control": "no-cache",
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",
+}
+_SSE_MODELS: dict[str, type[BaseModel]] = {
+    SSE_RETRIEVAL: RetrievalEvent,
+    SSE_TOKEN: TokenEvent,
+    SSE_CITATIONS: CitationsEvent,
+    SSE_DONE: DoneEvent,
+    SSE_ERROR: ErrorEvent,
 }
 
 
@@ -102,7 +120,8 @@ async def _sse(db: DbSession, turn: Turn) -> AsyncIterator[str]:
 
 
 def _format_sse(event: str, data: object) -> str:
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+    payload = _SSE_MODELS[event].model_validate(data).model_dump(mode="json")
+    return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
 def _response(completed: CompletedAnswer) -> AskResponse:
@@ -125,21 +144,10 @@ def _response(completed: CompletedAnswer) -> AskResponse:
 
 
 def _citation(source: SourceChunk) -> CitationRead:
-    return CitationRead(
-        index=source.index,
-        chunk_id=source.chunk_id,
-        document_id=source.document_id,
-        document_name=source.document_name,
-        source_type=source.source_type,
-        page_start=source.page_start,
-        page_end=source.page_end,
-        heading_path=list(source.heading_path),
-        paragraph_start=source.paragraph_start,
-        paragraph_end=source.paragraph_end,
-        text=source.text,
-        source_uri=source.source_uri,
-    )
+    return CitationRead.model_validate(citation_dict(source))
 
 
 def _source(source: SourceChunk) -> RetrievedSourceRead:
-    return RetrievedSourceRead(**_citation(source).model_dump(), score=source.score)
+    payload = citation_dict(source)
+    payload["score"] = source.score
+    return RetrievedSourceRead.model_validate(payload)

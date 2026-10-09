@@ -5,13 +5,23 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.config import RETRIEVAL_MAX_K
 from app.db.models import MessageRole, SourceType
 
-ASK_MAX_K = 20
+# HTTP contract, not an environment setting. k shares the retrieval cap.
+ASK_MAX_QUESTION_CHARS = 4000
+ASK_MAX_K = RETRIEVAL_MAX_K
+
+# Server-sent event names. Payloads are the models below.
+SSE_RETRIEVAL = "retrieval"
+SSE_TOKEN = "token"
+SSE_CITATIONS = "citations"
+SSE_DONE = "done"
+SSE_ERROR = "error"
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=1, max_length=4000)
+    question: str = Field(min_length=1, max_length=ASK_MAX_QUESTION_CHARS)
     conversation_id: uuid.UUID | None = None
     k: int | None = Field(default=None, ge=1, le=ASK_MAX_K)
 
@@ -79,3 +89,29 @@ class MessageRead(BaseModel):
     latency_ms: int | None
     token_usage: TokenUsageRead | None
     created_at: datetime
+
+
+class TokenEvent(BaseModel):
+    text: str
+
+
+class CitationsEvent(BaseModel):
+    citations: list[CitationRead]
+
+
+class RetrievalEvent(BaseModel):
+    conversation_id: uuid.UUID
+    query: str
+    chunks: list[RetrievedSourceRead]
+
+
+class DoneEvent(BaseModel):
+    conversation_id: uuid.UUID
+    message_id: uuid.UUID
+    latency_ms: int
+    usage: TokenUsageRead | None
+    model: str | None
+
+
+class ErrorEvent(BaseModel):
+    message: str

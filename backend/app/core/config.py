@@ -6,6 +6,9 @@ from typing import Self
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# Ask can request at most this many chunks. The HTTP schema uses the same cap.
+RETRIEVAL_MAX_K = 20
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -53,8 +56,8 @@ class Settings(BaseSettings):
     # Persistent Chroma directory. One collection per workspace lives under it.
     chroma_dir: str = Field(default="data/chroma", alias="CHROMA_DIR")
 
-    # How many chunks to retrieve for an answer. A request can override this, up to 20.
-    retrieval_k: int = Field(default=5, alias="RETRIEVAL_K", ge=1, le=20)
+    # How many chunks to retrieve for an answer. A request can override this, up to the cap.
+    retrieval_k: int = Field(default=5, alias="RETRIEVAL_K", ge=1, le=RETRIEVAL_MAX_K)
     # Prior turns passed to the follow-up rewrite. The answer itself does not see them.
     conversation_history_messages: int = Field(
         default=6, alias="CONVERSATION_HISTORY_MESSAGES", ge=0

@@ -26,11 +26,20 @@ from app.rag.citations import (
     CitationFilter,
     SourceChunk,
     citation_dict,
+    clean_answer,
     format_source,
     strip_markers,
 )
 from app.rag.prompts import ANSWER_SYSTEM, INSUFFICIENT_EVIDENCE, REWRITE_SYSTEM
 from app.rag.vector_store import VectorHit, get_vector_store
+from app.schemas.ask import (
+    SSE_CITATIONS,
+    SSE_DONE,
+    SSE_ERROR,
+    SSE_RETRIEVAL,
+    SSE_TOKEN,
+    TokenUsageRead,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +48,9 @@ _HISTORY_SNIPPET_CHARS = 400
 _ANSWER_TEMPERATURE = 0.2
 _ANSWER_MAX_TOKENS = 1024
 _REWRITE_MAX_TOKENS = 128
+_TITLE_MAX_CHARS = 80
+# The user row is stored one millisecond earlier so it sorts before the assistant row.
+_MESSAGE_ORDER_GAP = timedelta(milliseconds=1)
 
 
 @dataclass
@@ -158,9 +170,11 @@ async def prepare_turn(
 ) -> Turn:
     started = time.perf_counter()
     history = load_history(db, conversation)
-    # The rewrite is a network call. Keep it off the event loop; the session stays here.
+    # The rewrite is a network call and the query embedding is CPU-bound.
+    # Keep both off the event loop; the session stays on this thread.
     standalone, rewrite_usage = await asyncio.to_thread(rewrite_question, history, question)
-    sources = load_sources(db, workspace_id, retrieve(workspace_id, standalone, k))
+    hits = await asyncio.to_thread(retrieve, workspace_id, standalone, k)
+    sources = load_sources(db, workspace_id, hits)
     messages = _answer_messages(standalone, sources)
     return Turn(
         workspace_id=workspace_id,
@@ -195,12 +209,12 @@ async def complete_ask(db: Session, turn: Turn) -> CompletedAnswer:
 
 async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """SSE payloads: retrieval, token, citations, done. Errors are an `error` event."""
-    yield ("retrieval", _retrieval_payload(turn))
+    yield (SSE_RETRIEVAL, _retrieval_payload(turn))
     if not turn.sources:
         saved = _save_insufficient(db, turn)
-        yield ("token", {"text": saved.answer})
-        yield ("citations", {"citations": []})
-        yield ("done", _done_payload(saved))
+        yield (SSE_TOKEN, {"text": saved.answer})
+        yield (SSE_CITATIONS, {"citations": []})
+        yield (SSE_DONE, _done_payload(saved))
         return
 
     citation_filter = CitationFilter({source.index for source in turn.sources})
@@ -215,17 +229,16 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
             emitted = citation_filter.push(delta)
             if emitted:
                 parts.append(emitted)
-                yield ("token", {"text": emitted})
+                yield (SSE_TOKEN, {"text": emitted})
         tail = citation_filter.finish()
         if tail:
             parts.append(tail)
-            yield ("token", {"text": tail})
+            yield (SSE_TOKEN, {"text": tail})
         answer = "".join(parts)
         if not answer.strip():
             answer = INSUFFICIENT_EVIDENCE
-            yield ("token", {"text": answer})
-        by_index = {source.index: source for source in turn.sources}
-        citations = [by_index[number] for number in citation_filter.cited]
+            yield (SSE_TOKEN, {"text": answer})
+        citations = _cited_sources(turn.sources, citation_filter.cited)
         usage = add_usage(turn.rewrite_usage, token_stream.usage)
         saved = _save(
             db,
@@ -236,19 +249,33 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
             model=token_stream.model,
         )
     except LLMError as exc:
-        yield ("error", {"message": str(exc)})
+        logger.info(
+            "ask stream failed",
+            extra={
+                "workspace_id": str(turn.workspace_id),
+                "conversation_id": str(turn.conversation.id),
+                "error": type(exc).__name__,
+            },
+        )
+        yield (SSE_ERROR, {"message": str(exc)})
         return
     except Exception:
-        logger.exception("ask stream failed", extra={"workspace_id": str(turn.workspace_id)})
-        yield ("error", {"message": "The model could not complete the answer. Try again."})
+        logger.exception(
+            "ask stream failed",
+            extra={
+                "workspace_id": str(turn.workspace_id),
+                "conversation_id": str(turn.conversation.id),
+            },
+        )
+        yield (SSE_ERROR, {"message": "The model could not complete the answer. Try again."})
         return
 
-    yield ("citations", {"citations": [citation_dict(source) for source in saved.citations]})
-    yield ("done", _done_payload(saved))
+    yield (SSE_CITATIONS, {"citations": [citation_dict(source) for source in saved.citations]})
+    yield (SSE_DONE, _done_payload(saved))
 
 
 def new_conversation(workspace_id: uuid.UUID, question: str) -> Conversation:
-    title = " ".join(question.split())[:80] or "New conversation"
+    title = " ".join(question.split())[:_TITLE_MAX_CHARS] or "New conversation"
     return Conversation(id=uuid.uuid4(), workspace_id=workspace_id, title=title)
 
 
@@ -269,18 +296,21 @@ def _answer_messages(question: str, sources: list[SourceChunk]) -> list[ChatMess
 
 
 def _finalize(text: str, sources: list[SourceChunk]) -> tuple[str, list[SourceChunk]]:
-    valid = {source.index for source in sources}
-    cleaned, indexes = _clean(text, valid)
-    by_index = {source.index: source for source in sources}
-    return cleaned, [by_index[number] for number in indexes]
+    cleaned, indexes = _clean(text, {source.index for source in sources})
+    return cleaned, _cited_sources(sources, indexes)
 
 
 def _clean(text: str, valid: set[int]) -> tuple[str, list[int]]:
-    citation_filter = CitationFilter(valid)
-    cleaned = f"{citation_filter.push(text)}{citation_filter.finish()}".strip()
+    cleaned, cited = clean_answer(text, valid)
+    cleaned = cleaned.strip()
     if not cleaned:
         return INSUFFICIENT_EVIDENCE, []
-    return cleaned, list(citation_filter.cited)
+    return cleaned, cited
+
+
+def _cited_sources(sources: list[SourceChunk], indexes: list[int]) -> list[SourceChunk]:
+    by_index = {source.index: source for source in sources}
+    return [by_index[number] for number in indexes]
 
 
 def _save_insufficient(db: Session, turn: Turn) -> CompletedAnswer:
@@ -325,7 +355,7 @@ def _save(
         citations=[citation_dict(source) for source in citations],
         latency_ms=latency_ms,
         token_usage=_usage_dict(usage),
-        created_at=now + timedelta(milliseconds=1),
+        created_at=now + _MESSAGE_ORDER_GAP,
     )
     db.add_all([user, assistant])
     try:
@@ -338,9 +368,11 @@ def _save(
         extra={
             "workspace_id": str(turn.workspace_id),
             "conversation_id": str(conversation.id),
-            "citations": len(citations),
-            "latency_ms": latency_ms,
             "model": model,
+            "latency_ms": latency_ms,
+            "prompt_tokens": None if usage is None else usage.prompt_tokens,
+            "completion_tokens": None if usage is None else usage.completion_tokens,
+            "citations": len(citations),
         },
     )
     return CompletedAnswer(
@@ -371,10 +403,10 @@ def _transcript(history: list[Message], question: str) -> str:
 def _usage_dict(usage: LLMUsage | None) -> dict[str, int | None] | None:
     if usage is None:
         return None
-    return {
-        "prompt_tokens": usage.prompt_tokens,
-        "completion_tokens": usage.completion_tokens,
-    }
+    return TokenUsageRead(
+        prompt_tokens=usage.prompt_tokens,
+        completion_tokens=usage.completion_tokens,
+    ).model_dump()
 
 
 def _retrieval_payload(turn: Turn) -> dict[str, object]:

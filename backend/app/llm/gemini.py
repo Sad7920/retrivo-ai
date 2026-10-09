@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 # rate limit is retried before we tell the caller to wait.
 _RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504})
 _BACKOFF_CAP_SECONDS = 8.0
+# Extra delay is uniform on [0, base * fraction], so it stays within one base interval.
+_JITTER_FRACTION = 1.0
 _TRANSIENT = (httpx.TransportError, TimeoutError)
 
 
@@ -127,19 +129,31 @@ class GeminiClient:
         raise LLMError("The model could not complete the answer. Try again.")
 
     def _give_up_or_wait(self, exc: Exception, attempt: int, sleep: Callable[[float], Any]) -> None:
+        sleep(self._retry_delay(exc, attempt))
+
+    def _retry_delay(self, exc: Exception, attempt: int) -> float:
+        """Seconds to wait before another try. Raises when the call should stop."""
         if not _is_provider_error(exc):
             raise exc
         if _is_retryable(exc) and attempt < self._attempts - 1:
             delay = backoff_seconds(attempt, self.retry_base_seconds)
             logger.info(
                 "llm retrying",
-                extra={"attempt": attempt + 1, "status": _status_code(exc), "delay_seconds": delay},
+                extra={
+                    "model": self.model,
+                    "attempt": attempt + 1,
+                    "status": _status_code(exc),
+                    "delay_seconds": delay,
+                },
             )
-            sleep(delay)
-            return
+            return delay
         logger.warning(
             "llm call failed",
-            extra={"status": _status_code(exc), "error": type(exc).__name__},
+            extra={
+                "model": self.model,
+                "status": _status_code(exc),
+                "error": type(exc).__name__,
+            },
         )
         raise _to_error(exc) from exc
 
@@ -210,27 +224,13 @@ class _GeminiTokenStream:
         raise LLMError("The model could not complete the answer. Try again.")
 
     async def _retry_or_raise(self, exc: Exception, attempt: int) -> None:
-        if not _is_provider_error(exc):
-            raise exc
-        if _is_retryable(exc) and attempt < self._client._attempts - 1:
-            delay = backoff_seconds(attempt, self._client.retry_base_seconds)
-            logger.info(
-                "llm retrying",
-                extra={"attempt": attempt + 1, "status": _status_code(exc), "delay_seconds": delay},
-            )
-            await asyncio.sleep(delay)
-            return
-        logger.warning(
-            "llm call failed",
-            extra={"status": _status_code(exc), "error": type(exc).__name__},
-        )
-        raise _to_error(exc) from exc
+        await asyncio.sleep(self._client._retry_delay(exc, attempt))
 
 
 def backoff_seconds(attempt: int, base: float) -> float:
-    """Exponential delay plus a small jitter. `attempt` is zero for the first retry."""
+    """Exponential delay plus jitter. `attempt` is zero for the first retry."""
     exp = min(base * (2**attempt), _BACKOFF_CAP_SECONDS)
-    return exp + random.uniform(0, base)
+    return exp + random.uniform(0, base * _JITTER_FRACTION)
 
 
 def _request(

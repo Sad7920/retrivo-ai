@@ -2,7 +2,9 @@
 
 import json
 import uuid
+from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -10,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db.models import Chunk
 from app.llm.types import RATE_LIMIT_MESSAGE, LLMRateLimitError
 from app.rag.prompts import INSUFFICIENT_EVIDENCE
+from app.rag.vector_store import VectorHit
 from tests.conftest import FIXTURES_DIR, AsUser
 from tests.fakes import FakeLLMClient
 from tests.pdf_factory import make_pdf
@@ -27,7 +30,7 @@ def _upload_markdown(client: TestClient, workspace_id: str) -> None:
     assert fetched.json()["chunk_count"] >= 2
 
 
-def _events(body: str) -> list[tuple[str, dict]]:
+def _events(body: str) -> list[tuple[str, dict[str, Any]]]:
     events: list[tuple[str, dict]] = []
     for block in body.split("\n\n"):
         if not block.strip():
@@ -44,15 +47,16 @@ def _events(body: str) -> list[tuple[str, dict]]:
 
 
 def _stream(
-    client: TestClient, workspace_id: str, payload: dict, **kwargs: object
-) -> tuple[int, str]:
+    client: TestClient, workspace_id: str, payload: dict[str, object], **kwargs: object
+) -> tuple[int, str, dict[str, str]]:
     with client.stream(
         "POST",
         f"/workspaces/{workspace_id}/ask",
         json=payload,
         **kwargs,  # type: ignore[arg-type]
     ) as response:
-        return response.status_code, response.read().decode()
+        headers = {key.lower(): value for key, value in response.headers.items()}
+        return response.status_code, response.read().decode(), headers
 
 
 def test_cited_answer_maps_to_the_chunk_and_drops_invalid_markers(
@@ -155,13 +159,16 @@ def test_sse_event_order_and_cleaned_tokens(as_user: AsUser, llm: FakeLLMClient)
     client, workspace_id = _workspace(as_user, name="Stream")
     _upload_markdown(client, workspace_id)
     llm.answer = "The rebate is 2400 dollars [1]. Bogus [9]."
-    status, raw = _stream(
+    status, raw, headers = _stream(
         client,
         workspace_id,
         {"question": "What is the solar rebate?"},
         params={"stream": True},
     )
     assert status == 200
+    assert headers["content-type"].startswith("text/event-stream")
+    assert headers["cache-control"] == "no-cache"
+    assert headers["x-accel-buffering"] == "no"
     assert "Traceback" not in raw
     events = _events(raw)
     names = [name for name, _payload in events]
@@ -195,7 +202,7 @@ def test_sse_event_order_and_cleaned_tokens(as_user: AsUser, llm: FakeLLMClient)
 def test_accept_header_selects_the_event_stream(as_user: AsUser) -> None:
     client, workspace_id = _workspace(as_user, name="Accept")
     _upload_markdown(client, workspace_id)
-    status, raw = _stream(
+    status, raw, _headers = _stream(
         client,
         workspace_id,
         {"question": "What is the solar rebate?"},
@@ -207,14 +214,14 @@ def test_accept_header_selects_the_event_stream(as_user: AsUser) -> None:
 
 
 def test_persistence_follow_up_rewrite_and_delete(
-    as_user: AsUser, llm: FakeLLMClient, monkeypatch
+    as_user: AsUser, llm: FakeLLMClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     queries: list[str] = []
     from app.rag import answer as answer_mod
 
     original = answer_mod.retrieve
 
-    def _spy(workspace_id, query: str, k: int):
+    def _spy(workspace_id: uuid.UUID, query: str, k: int) -> list[VectorHit]:
         queries.append(query)
         return original(workspace_id, query, k)
 
@@ -281,7 +288,7 @@ def test_stream_rate_limit_is_an_error_event(as_user: AsUser, llm: FakeLLMClient
     client, workspace_id = _workspace(as_user, name="Limited stream")
     _upload_markdown(client, workspace_id)
     llm.fail = LLMRateLimitError()
-    status, raw = _stream(
+    status, raw, _headers = _stream(
         client,
         workspace_id,
         {"question": "What is the solar rebate?"},

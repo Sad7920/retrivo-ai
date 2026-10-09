@@ -55,6 +55,25 @@ def test_invalid_markers_are_dropped_and_cited_order_is_first_seen() -> None:
     assert cited == [2, 1]
 
 
+def test_single_adjacent_comma_and_missing_markers() -> None:
+    single, cited = clean_answer("The rebate is 2400 [1].", {1, 2})
+    assert single == "The rebate is 2400 [1]."
+    assert cited == [1]
+
+    adjacent, cited = clean_answer("Both [1][2].", {1, 2})
+    assert adjacent == "Both [1][2]."
+    assert cited == [1, 2]
+
+    # A comma inside the brackets is not an [n] marker, so the text stays and nothing is cited.
+    comma, cited = clean_answer("Grouped [1, 2].", {1, 2})
+    assert comma == "Grouped [1, 2]."
+    assert cited == []
+
+    missing, cited = clean_answer("Missing [9].", {1, 2})
+    assert missing == "Missing ."
+    assert cited == []
+
+
 def test_marker_split_across_tokens_is_kept_when_valid() -> None:
     citation_filter = CitationFilter({1})
     parts = [
