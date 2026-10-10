@@ -12,17 +12,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.api.ask_service import Turn, complete_ask, iter_events, prepare_turn
 from app.api.deps import DbSession, OwnedWorkspace
 from app.core.config import get_settings
 from app.db.models import Conversation
-from app.rag.answer import (
-    CompletedAnswer,
-    Turn,
-    complete_ask,
-    iter_events,
-    new_conversation,
-    prepare_turn,
-)
+from app.rag.answer import CompletedAnswer, new_conversation
 from app.rag.citations import SourceChunk, citation_dict
 from app.schemas.ask import (
     SSE_CITATIONS,

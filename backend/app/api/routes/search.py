@@ -11,7 +11,7 @@ from sqlalchemy import select
 from app.api.deps import DbSession, OwnedWorkspace
 from app.db.models import Chunk, Document
 from app.rag import embeddings
-from app.rag.vector_store import get_vector_store
+from app.rag.vector_store import VectorHit, get_vector_store
 from app.schemas.search import SearchHit, SearchQuery
 
 router = APIRouter(prefix="/workspaces", tags=["search"])
@@ -25,6 +25,10 @@ def search_workspace(
 ) -> list[SearchHit]:
     vector = embeddings.get_embedder().embed_query(params.q)
     hits = get_vector_store().query(workspace.id, vector, params.k)
+    return _hits(db, workspace.id, hits)
+
+
+def _hits(db: DbSession, workspace_id: uuid.UUID, hits: list[VectorHit]) -> list[SearchHit]:
     if not hits:
         return []
 
@@ -32,7 +36,7 @@ def search_workspace(
     rows = {
         chunk.id: chunk
         for chunk in db.scalars(
-            select(Chunk).where(Chunk.id.in_(ids), Chunk.workspace_id == workspace.id)
+            select(Chunk).where(Chunk.id.in_(ids), Chunk.workspace_id == workspace_id)
         )
     }
     document_ids = {row.document_id for row in rows.values()}
