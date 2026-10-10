@@ -58,7 +58,28 @@ def _count_for_document(
     )
 
 
-def _to_read(db: Session, document: Document) -> DocumentRead:
+def _counts(
+    db: Session,
+    model: type[DocumentBlock] | type[Chunk],
+    document_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, int]:
+    if not document_ids:
+        return {}
+    rows = db.execute(
+        select(model.document_id, func.count())
+        .where(model.document_id.in_(document_ids))
+        .group_by(model.document_id)
+    )
+    return {document_id: int(count) for document_id, count in rows}
+
+
+def _to_read(
+    db: Session,
+    document: Document,
+    *,
+    block_count: int | None = None,
+    chunk_count: int | None = None,
+) -> DocumentRead:
     return DocumentRead(
         id=document.id,
         workspace_id=document.workspace_id,
@@ -68,8 +89,14 @@ def _to_read(db: Session, document: Document) -> DocumentRead:
         status=document.status,
         error=document.error,
         page_count=document.page_count,
-        block_count=_count_for_document(db, DocumentBlock, document.id),
-        chunk_count=_count_for_document(db, Chunk, document.id),
+        block_count=(
+            _count_for_document(db, DocumentBlock, document.id)
+            if block_count is None
+            else block_count
+        ),
+        chunk_count=(
+            _count_for_document(db, Chunk, document.id) if chunk_count is None else chunk_count
+        ),
         created_at=document.created_at,
     )
 
@@ -140,7 +167,18 @@ def list_documents(workspace: OwnedWorkspace, db: DbSession) -> list[DocumentRea
             .order_by(Document.created_at.desc())
         )
     )
-    return [_to_read(db, document) for document in documents]
+    ids = [document.id for document in documents]
+    block_counts = _counts(db, DocumentBlock, ids)
+    chunk_counts = _counts(db, Chunk, ids)
+    return [
+        _to_read(
+            db,
+            document,
+            block_count=block_counts.get(document.id, 0),
+            chunk_count=chunk_counts.get(document.id, 0),
+        )
+        for document in documents
+    ]
 
 
 @workspace_router.post("", response_model=DocumentRead, status_code=status.HTTP_201_CREATED)
