@@ -36,6 +36,10 @@ _UPSTREAM_UNAVAILABLE = HTTPException(
     detail="Cannot reach the identity provider to verify the token.",
 )
 
+# PyJWT re-fetches when it sees an unknown kid or this lifespan ends.
+_JWKS_CACHE_SECONDS = 300
+_JWKS_TIMEOUT_SECONDS = 5
+
 _jwks_client: PyJWKClient | None = None
 
 
@@ -45,8 +49,8 @@ def _get_jwks_client(settings: Settings) -> PyJWKClient:
         _jwks_client = PyJWKClient(
             settings.clerk_jwks_url,
             cache_keys=True,
-            lifespan=300,
-            timeout=5,
+            lifespan=_JWKS_CACHE_SECONDS,
+            timeout=_JWKS_TIMEOUT_SECONDS,
             # PyJWT fetches the JWKS with urllib, which uses the interpreter's
             # default trust store. The python.org macOS builds ship without one,
             # so pin certifi and behave the same everywhere.

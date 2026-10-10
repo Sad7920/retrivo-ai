@@ -18,6 +18,10 @@ _ALLOWED_EXTENSIONS = {".pdf": "pdf", ".md": "markdown", ".markdown": "markdown"
 _MAX_FILENAME_CHARS = 200
 
 
+class UploadPathError(ValueError):
+    """The stored path resolves outside the upload directory."""
+
+
 def allowed_source_type(filename: str) -> str | None:
     suffix = Path(filename).suffix.lower()
     return _ALLOWED_EXTENSIONS.get(suffix)
@@ -43,33 +47,42 @@ def upload_root() -> Path:
     return path
 
 
+def resolve_upload(storage_path: str) -> Path:
+    """Absolute path under the upload root. Rejects `..` segments."""
+    root = upload_root().resolve()
+    path = (root / storage_path).resolve()
+    if not path.is_relative_to(root):
+        raise UploadPathError("Upload path is outside the upload directory")
+    return path
+
+
 def save_upload(workspace_id: uuid.UUID, document_id: uuid.UUID, filename: str, data: bytes) -> str:
-    relative = f"{workspace_id}/{document_id}_{filename}"
-    dest = upload_root() / relative
+    relative = f"{workspace_id}/{document_id}_{safe_filename(filename)}"
+    dest = resolve_upload(relative)
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_bytes(data)
     return relative
 
 
 def read_upload(storage_path: str) -> bytes:
-    return (upload_root() / storage_path).read_bytes()
+    return resolve_upload(storage_path).read_bytes()
 
 
 def delete_upload(storage_path: str | None) -> None:
     if not storage_path:
         return
-    path = upload_root() / storage_path
+    try:
+        path = resolve_upload(storage_path)
+    except UploadPathError:
+        logger.warning("rejected upload path outside the upload directory")
+        return
     try:
         path.unlink(missing_ok=True)
     except OSError:
         parts = Path(storage_path).parts
         logger.warning(
             "failed to delete upload",
-            extra={
-                "path": str(path),
-                "storage_path": storage_path,
-                "workspace_id": parts[0] if parts else None,
-            },
+            extra={"workspace_id": parts[0] if parts else None},
         )
     parent = path.parent
     try:

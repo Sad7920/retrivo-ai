@@ -28,6 +28,10 @@ from app.rag.vector_store import ChunkMetadata, get_vector_store
 
 logger = logging.getLogger(__name__)
 
+# Shown on the document row. The traceback stays on the log line, not in this text.
+_PARSE_FAILED = "Parsing failed."
+_INDEX_FAILED = "Indexing failed."
+
 
 def ingest_document(document_id: uuid.UUID) -> None:
     db = db_session.SessionLocal()
@@ -45,8 +49,8 @@ def ingest_document(document_id: uuid.UUID) -> None:
             _mark_failed(db, document, str(exc))
             logger.info("document parse failed", extra={**log_fields, "error": str(exc)})
             return
-        except Exception as exc:
-            _mark_failed(db, document, f"Parsing failed: {exc}")
+        except Exception:
+            _mark_failed(db, document, _PARSE_FAILED)
             logger.exception("document parse crashed", extra=log_fields)
             return
 
@@ -60,12 +64,12 @@ def ingest_document(document_id: uuid.UUID) -> None:
 
         try:
             _index(db, document, rows, parsed, log_fields)
-        except Exception as exc:
+        except Exception:
             db.rollback()
             failed = db.get(Document, document_id)
             if failed is None:
                 return
-            _mark_failed(db, failed, f"Indexing failed: {exc}")
+            _mark_failed(db, failed, _INDEX_FAILED)
             logger.exception("document indexing failed", extra=log_fields)
     finally:
         db.close()
