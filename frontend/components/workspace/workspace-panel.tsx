@@ -4,7 +4,7 @@ import { useId } from "react";
 
 import { DocumentList } from "@/components/workspace/document-list";
 import { SourcePanel } from "@/components/workspace/source-panel";
-import { UnderlineTab } from "@/components/workspace/underline-tab";
+import { onTabListKeyDown, UnderlineTab } from "@/components/workspace/underline-tab";
 import type { Citation, WorkspaceDocument } from "@/lib/api";
 
 export type PanelTab = "sources" | "documents";
@@ -39,7 +39,12 @@ export function WorkspacePanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface">
-      <div role="tablist" aria-label="Workspace details" className="flex shrink-0 border-b border-border px-3 pr-12">
+      <div
+        role="tablist"
+        aria-label="Workspace details"
+        className="flex shrink-0 border-b border-border px-3 pr-12"
+        onKeyDown={onTabListKeyDown}
+      >
         <UnderlineTab
           id={`${baseId}-sources`}
           panelId={panelId}

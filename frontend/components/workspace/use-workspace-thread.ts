@@ -127,7 +127,7 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
     return () => {
       cancelled = true;
     };
-  }, [conversationId, notify]);
+  }, [conversationId, workspaceId, notify]);
 
   useEffect(() => {
     const scroller = scrollerRef.current;
@@ -208,8 +208,18 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
         notify(message);
       }
     } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      if (generation === epoch.current) setStreaming(false);
+      const stillCurrent = abortRef.current === controller;
+      if (stillCurrent) abortRef.current = null;
+      if (generation === epoch.current) {
+        if (stillCurrent) {
+          setMessages((current) =>
+            current.map((message) =>
+              message.key === assistantKey && message.searching ? { ...message, searching: false } : message
+            )
+          );
+        }
+        setStreaming(false);
+      }
     }
   }
 

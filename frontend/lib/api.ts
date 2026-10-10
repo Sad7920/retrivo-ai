@@ -266,7 +266,7 @@ function parseFrame(part: string): SseFrame | null {
 }
 
 const ASK_EVENTS = ["retrieval", "token", "citations", "done", "error"] as const;
-type AskEventName = (typeof ASK_EVENTS)[number];
+export type AskEventName = (typeof ASK_EVENTS)[number];
 const ASK_EVENT_SET = new Set<string>(ASK_EVENTS);
 
 function isAskEventName(event: string): event is AskEventName {
@@ -313,7 +313,7 @@ function emitAskEvent(frame: SseFrame, onEvent: (event: AskStreamEvent) => void)
  * by the caller. `retrieval`, `citations`, and `done` keep the parsed object;
  * `retract` (M2.3) and `debug` (M2.5) can be added as another switch arm.
  */
-function decodeAskEvent(event: AskEventName, data: unknown): AskStreamEvent {
+export function decodeAskEvent(event: AskEventName, data: unknown): AskStreamEvent {
   if (!isRecord(data)) throw new TypeError(`Malformed ${event} event`);
   switch (event) {
     case "token":
@@ -324,21 +324,117 @@ function decodeAskEvent(event: AskEventName, data: unknown): AskStreamEvent {
       return { event, data: { message: data.message } };
     case "citations":
       if (!Array.isArray(data.citations)) throw new TypeError("Malformed citations event");
-      return { event, data: { citations: data.citations as Citation[] } };
+      return { event, data: { citations: data.citations.map(asCitation) } };
     case "retrieval":
-      return { event, data: data as RetrievalEvent };
+      return { event, data: asRetrieval(data) };
     case "done":
-      return {
-        event,
-        data: data as {
-          conversation_id: string;
-          message_id: string;
-          latency_ms: number;
-          usage: TokenUsage | null;
-          model: string | null;
-        },
-      };
+      return { event, data: asDone(data) };
   }
+}
+
+function asRetrieval(data: Record<string, unknown>): RetrievalEvent {
+  if (typeof data.conversation_id !== "string" || typeof data.query !== "string" || !Array.isArray(data.chunks)) {
+    throw new TypeError("Malformed retrieval event");
+  }
+  return {
+    conversation_id: data.conversation_id,
+    query: data.query,
+    chunks: data.chunks.map(asRetrievedSource),
+  };
+}
+
+type DoneData = Extract<AskStreamEvent, { event: "done" }>["data"];
+
+function asDone(data: Record<string, unknown>): DoneData {
+  if (
+    typeof data.conversation_id !== "string" ||
+    typeof data.message_id !== "string" ||
+    typeof data.latency_ms !== "number" ||
+    !isNullableString(data.model)
+  ) {
+    throw new TypeError("Malformed done event");
+  }
+  return {
+    conversation_id: data.conversation_id,
+    message_id: data.message_id,
+    latency_ms: data.latency_ms,
+    usage: asUsage(data.usage),
+    model: data.model,
+  };
+}
+
+function asUsage(value: unknown): TokenUsage | null {
+  if (value === null) return null;
+  if (
+    !isRecord(value) ||
+    !isNullableNumber(value.prompt_tokens) ||
+    !isNullableNumber(value.completion_tokens)
+  ) {
+    throw new TypeError("Malformed token usage");
+  }
+  return {
+    prompt_tokens: value.prompt_tokens,
+    completion_tokens: value.completion_tokens,
+  };
+}
+
+function asRetrievedSource(value: unknown): RetrievedSource {
+  return { ...asCitation(value), score: asScore(value) };
+}
+
+function asScore(value: unknown): number {
+  if (!isRecord(value) || typeof value.score !== "number") throw new TypeError("Malformed source");
+  return value.score;
+}
+
+function asCitation(value: unknown): Citation {
+  if (!isRecord(value) || !isSourceType(value.source_type) || !isStringList(value.heading_path)) {
+    throw new TypeError("Malformed citation");
+  }
+  if (
+    typeof value.index !== "number" ||
+    typeof value.chunk_id !== "string" ||
+    typeof value.document_id !== "string" ||
+    typeof value.document_name !== "string" ||
+    !isNullableNumber(value.page_start) ||
+    !isNullableNumber(value.page_end) ||
+    typeof value.paragraph_start !== "number" ||
+    typeof value.paragraph_end !== "number" ||
+    typeof value.text !== "string" ||
+    !isNullableString(value.source_uri)
+  ) {
+    throw new TypeError("Malformed citation");
+  }
+  return {
+    index: value.index,
+    chunk_id: value.chunk_id,
+    document_id: value.document_id,
+    document_name: value.document_name,
+    source_type: value.source_type,
+    page_start: value.page_start,
+    page_end: value.page_end,
+    heading_path: value.heading_path,
+    paragraph_start: value.paragraph_start,
+    paragraph_end: value.paragraph_end,
+    text: value.text,
+    source_uri: value.source_uri,
+  };
+}
+
+function isSourceType(value: unknown): value is SourceType {
+  return value === "pdf" || value === "markdown" || value === "web";
+}
+
+function isStringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isNullableNumber(value: unknown): value is number | null {
+  return value === null || typeof value === "number";
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
 }
 
 /** The endpoint surface, bound to a token. */

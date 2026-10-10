@@ -42,12 +42,14 @@ export function CitedAnswer({
         <RefusalCard passages={toPassages(closest)} />
       ) : text ? (
         <AssistantMessage>
-          <AnswerMarkdown
-            text={text}
-            citations={citations}
-            activeIndex={activeIndex}
-            onSelect={onSelect}
-          />
+          <div aria-live="polite" aria-atomic="false">
+            <AnswerMarkdown
+              text={text}
+              citations={citations}
+              activeIndex={activeIndex}
+              onSelect={onSelect}
+            />
+          </div>
         </AssistantMessage>
       ) : null}
 

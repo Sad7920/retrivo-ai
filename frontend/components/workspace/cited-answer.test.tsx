@@ -35,6 +35,10 @@ describe("CitedAnswer", () => {
   it("renders a marker as a citation chip", async () => {
     const user = userEvent.setup();
     const onSelect = renderAnswer("The rebate is 30% [1].");
+    expect(screen.getByText(/The rebate is 30%/).closest("[aria-live]")).toHaveAttribute(
+      "aria-live",
+      "polite"
+    );
     const chip = screen.getByRole("button", { name: "Citation 1" });
     expect(chip).toHaveTextContent("1");
     await user.click(chip);

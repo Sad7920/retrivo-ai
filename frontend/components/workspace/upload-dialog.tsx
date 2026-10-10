@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { UnderlineTab } from "@/components/workspace/underline-tab";
+import { onTabListKeyDown, UnderlineTab } from "@/components/workspace/underline-tab";
 import { useUploadForm } from "@/components/workspace/use-upload-form";
 import { cn } from "cn";
 
@@ -61,7 +61,12 @@ export function UploadDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div role="tablist" aria-label="How to add a document" className="flex border-b border-border">
+        <div
+          role="tablist"
+          aria-label="How to add a document"
+          className="flex border-b border-border"
+          onKeyDown={onTabListKeyDown}
+        >
           <UnderlineTab
             id={`${baseId}-file`}
             panelId={panelId}
