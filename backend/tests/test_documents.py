@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.core.config import get_settings
 from tests.conftest import FIXTURES_DIR, AsUser
 from tests.pdf_factory import make_empty_pdf, make_pdf
 
@@ -34,6 +35,9 @@ def test_upload_pdf_sets_one_based_page_numbers(as_user: AsUser) -> None:
     assert body["page_count"] == 2
     assert body["block_count"] == 3
     assert body["chunk_count"] > 0
+    listed = client.get(f"/workspaces/{workspace_id}/documents").json()
+    assert listed[0]["block_count"] == body["block_count"]
+    assert listed[0]["chunk_count"] == body["chunk_count"]
 
     blocks = client.get(f"/documents/{document_id}/blocks").json()["items"]
     assert [block["page"] for block in blocks] == [1, 1, 2]
@@ -213,3 +217,72 @@ class TestDocumentOwnership:
             files={"file": ("stolen.pdf", make_pdf(["nope"]), "application/pdf")},
         )
         assert response.status_code == 404
+
+    def test_b_cannot_ingest_a_url_into_a_workspace(
+        self, as_user: AsUser, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("app.api.routes.documents.validate_url", lambda url: None)
+        _, workspace_id = _workspace(as_user)
+        response = as_user("b").post(
+            f"/workspaces/{workspace_id}/documents/url",
+            json={"url": "https://example.com/docs"},
+        )
+        assert response.status_code == 404
+
+
+def test_duplicate_url_returns_409(as_user: AsUser, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("app.api.routes.documents.validate_url", lambda url: None)
+    monkeypatch.setattr("app.ingestion.web.fetch_url", lambda url: "<p>Hello</p>")
+    client, workspace_id = _workspace(as_user)
+    payload = {"url": "https://example.com/docs"}
+    first = client.post(f"/workspaces/{workspace_id}/documents/url", json=payload)
+    second = client.post(f"/workspaces/{workspace_id}/documents/url", json=payload)
+    assert first.status_code == 201
+    assert second.status_code == 409
+    assert second.json()["detail"]["document"]["id"] == first.json()["id"]
+
+
+def test_oversized_upload_is_413(as_user: AsUser, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings(), "max_upload_bytes", 8)
+    client, workspace_id = _workspace(as_user)
+    response = client.post(
+        f"/workspaces/{workspace_id}/documents",
+        files={"file": ("note.pdf", b"0123456789", "application/pdf")},
+    )
+    assert response.status_code == 413
+    assert client.get(f"/workspaces/{workspace_id}/documents").json() == []
+
+
+def test_parent_segments_in_a_filename_stay_inside_the_workspace(
+    as_user: AsUser, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(get_settings(), "upload_dir", str(tmp_path))
+    client, workspace_id = _workspace(as_user)
+    created = client.post(
+        f"/workspaces/{workspace_id}/documents",
+        files={"file": ("../../secret.pdf", make_pdf(["kept"]), "application/pdf")},
+    )
+    assert created.status_code == 201
+    stored = list(tmp_path.rglob("*.pdf"))
+    assert stored
+    assert all(path.resolve().is_relative_to(tmp_path.resolve()) for path in stored)
+    assert created.json()["name"] == "secret.pdf"
+
+
+def test_unexpected_parse_error_is_stored_without_the_exception(
+    as_user: AsUser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def explode(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("secret /tmp/hidden.pdf")
+
+    monkeypatch.setattr("app.ingestion.pipeline.parse_source", explode)
+    client, workspace_id = _workspace(as_user)
+    created = client.post(
+        f"/workspaces/{workspace_id}/documents",
+        files={"file": ("note.md", b"# Title\n\nBody\n", "text/markdown")},
+    )
+    assert created.status_code == 201
+    fetched = client.get(f"/documents/{created.json()['id']}")
+    assert fetched.json()["status"] == "failed"
+    assert fetched.json()["error"] == "Parsing failed."
+    assert "secret" not in fetched.json()["error"]

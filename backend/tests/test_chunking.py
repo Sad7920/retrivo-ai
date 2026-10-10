@@ -2,8 +2,12 @@
 
 import re
 
+import pytest
+
 from app.core.config import get_settings
 from app.rag.chunking import Chunk, SourceBlock, TokenCounter, chunk_blocks, get_token_counter
+
+pytestmark = pytest.mark.slow
 
 
 def _chunk(blocks: list[SourceBlock], *, namespace: str = "") -> list[Chunk]:

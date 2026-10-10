@@ -76,4 +76,5 @@ testpaths = ["tests"]
 filterwarnings = ["error::DeprecationWarning:app.*"]
 markers = [
     "live: calls the real Gemini API; skipped unless pytest is run with --live",
+    "slow: loads the real embedding model or its tokenizer",
 ]

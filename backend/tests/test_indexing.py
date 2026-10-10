@@ -49,6 +49,7 @@ def test_reingest_is_idempotent(as_user: AsUser, db: Session) -> None:
     assert len(second) == len(first)
 
 
+@pytest.mark.slow
 def test_markdown_search_finds_a_paraphrase_and_delete_drops_vectors(
     as_user: AsUser, monkeypatch: pytest.MonkeyPatch
 ) -> None:
