@@ -126,7 +126,8 @@ npm run dev
 # Backend
 cd backend
 uv run alembic upgrade head   # M1.4 adds conversations and messages
-uv run pytest          # 93 tests; the live Gemini test is skipped
+uv run pytest          # 107 tests; the live Gemini test is skipped
+# uv run pytest -m "not slow"  # skips the tests that load the real embedding model
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
 uv run ruff format --check .
