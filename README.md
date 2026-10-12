@@ -126,7 +126,7 @@ npm run dev
 # Backend
 cd backend
 uv run alembic upgrade head   # M1.4 adds conversations and messages
-uv run pytest          # 107 tests; the live Gemini test is skipped
+uv run pytest          # 120 tests; the live Gemini test is skipped
 # uv run pytest -m "not slow"  # skips the tests that load the real embedding model
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
@@ -165,8 +165,8 @@ with `?c=`.
 | GET | `/documents/{id}` | required | Includes `block_count` and `chunk_count`. 404 if not yours |
 | GET | `/documents/{id}/blocks` | required | Parsed blocks; `limit` and `offset` |
 | DELETE | `/documents/{id}` | required | Also deletes the document's vectors. 404 if not yours |
-| GET | `/workspaces/{id}/search` | required | Debug semantic search. `q` is required, `k` defaults to 5 (max 20) |
-| POST | `/workspaces/{id}/ask` | required | `{question, conversation_id?, k?}`. JSON, or SSE with `?stream=true` or `Accept: text/event-stream` |
+| GET | `/workspaces/{id}/search` | required | Debug search. `q` is required, `k` defaults to 5 (max 20), `mode` is `vector`, `bm25`, or `hybrid` (default) |
+| POST | `/workspaces/{id}/ask` | required | `{question, conversation_id?, k?, mode?}`. `mode` is `vector`, `bm25`, or `hybrid` (default). JSON, or SSE with `?stream=true` or `Accept: text/event-stream` |
 | GET | `/workspaces/{id}/conversations` | required | Newest first. 404 if the workspace is not yours |
 | GET | `/conversations/{id}/messages` | required | Oldest first. 404 if the conversation is not yours |
 | DELETE | `/conversations/{id}` | required | 404 if it is not yours |
@@ -196,6 +196,14 @@ Answers use Gemini. Set `GEMINI_API_KEY` and, if you want a different model,
 often; once those retries are spent the API answers with a fixed sentence and
 does not pass through the provider's error body. The retrieval
 depth is `RETRIEVAL_K` (default 5); a request can pass a smaller `k`, up to 20.
+`mode` on `/search` and `/ask` is `vector`, `bm25`, or `hybrid` (the default).
+Hybrid takes the top `RETRIEVAL_N1` vector hits and the top `RETRIEVAL_N2` BM25
+hits (both default 20), fuses them with Reciprocal Rank Fusion at
+`RETRIEVAL_RRF_K` (default 60), and returns at most `RETRIEVAL_FINAL_K`
+(default 20), or fewer when the request asks for a smaller `k`. The BM25 index
+is cached per workspace and rebuilt on the next query after a document is
+indexed or deleted. `score` is the ranking score for the selected mode. Vector,
+BM25, and fused scores are extra optional fields on a hit.
 Follow-up questions are rewritten into a standalone query using the last
 `CONVERSATION_HISTORY_MESSAGES` (default 6) before retrieval. The answer itself
 is generated only from the retrieved chunks. Each citation includes the chunk

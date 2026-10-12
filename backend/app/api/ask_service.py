@@ -20,7 +20,8 @@ from app.rag import answer as rag_answer
 from app.rag.answer import CompletedAnswer, Turn
 from app.rag.citations import CitationFilter, SourceChunk, citation_dict
 from app.rag.prompts import INSUFFICIENT_EVIDENCE
-from app.rag.vector_store import VectorHit
+from app.rag.retrieval.base import RetrievalMode, RetrievedChunk, ranking_score
+from app.rag.retrieval.service import bm25_retriever, execute
 from app.schemas.ask import (
     SSE_CITATIONS,
     SSE_DONE,
@@ -38,7 +39,9 @@ _ANSWER_MAX_TOKENS = 1024
 _MESSAGE_ORDER_GAP = timedelta(milliseconds=1)
 
 
-def load_sources(db: Session, workspace_id: uuid.UUID, hits: list[VectorHit]) -> list[SourceChunk]:
+def load_sources(
+    db: Session, workspace_id: uuid.UUID, hits: list[RetrievedChunk]
+) -> list[SourceChunk]:
     """Attach Postgres metadata. Hits with no chunk row are dropped."""
     if not hits:
         return []
@@ -69,7 +72,12 @@ def load_sources(db: Session, workspace_id: uuid.UUID, hits: list[VectorHit]) ->
                 paragraph_end=chunk.paragraph_end,
                 text=chunk.text,
                 source_uri=document.source_uri,
-                score=hit.score,
+                score=ranking_score(hit),
+                vector_score=hit.vector_score,
+                vector_rank=hit.vector_rank,
+                bm25_score=hit.bm25_score,
+                bm25_rank=hit.bm25_rank,
+                fused_score=hit.fused_score,
             )
         )
     return sources
@@ -100,6 +108,7 @@ async def prepare_turn(
     conversation: Conversation,
     question: str,
     k: int,
+    mode: RetrievalMode = RetrievalMode.HYBRID,
 ) -> Turn:
     started = time.perf_counter()
     history = load_history(db, conversation)
@@ -108,7 +117,9 @@ async def prepare_turn(
     standalone, rewrite_usage = await asyncio.to_thread(
         rag_answer.rewrite_question, history, question
     )
-    hits = await asyncio.to_thread(rag_answer.retrieve, workspace_id, standalone, k)
+    # A stale BM25 index is rebuilt on this thread. Scoring runs in the worker.
+    bm25 = None if mode is RetrievalMode.VECTOR else bm25_retriever(db, workspace_id)
+    hits = await asyncio.to_thread(execute, workspace_id, standalone, k, mode, bm25)
     sources = load_sources(db, workspace_id, hits)
     messages = rag_answer._answer_messages(standalone, sources)
     return Turn(

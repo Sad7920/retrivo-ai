@@ -251,3 +251,15 @@ time here. `tests/test_auth.py::test_unreachable_jwks_is_503_not_401` pins it.
 
 **Cost.** A half-finished `**` while tokens are still streaming can flash as raw asterisks until the closing marker arrives.
 
+---
+
+## 2026-10-10 — M2.1: BM25 tokens keep the identifier and also split it
+
+**Context.** Keyword search has to find `getServerSideProps` exactly, and still match when the query says "server" or "props". A whitespace tokenizer misses the exact identifier. A camel-only split loses it.
+
+**Decision.** Lowercase, then take identifier tokens, including dotted names (`next.config.js`) and flags (`--watch`). Emit the whole token and the pieces from camelCase, underscores, dots, and dashes. Drop a small closed-class list: a, an, the, and, or, of, to, in, for, on, with, is, are, was, were, be, by, at, from, as, that, this, it, its, into. Pieces that are stopwords are dropped too, so `toString` becomes `tostring` and `string`. No stemming. BM25 ignores a chunk whose score is 0, so a paraphrase with no shared token does not enter the keyword list. `rank_bm25`'s Okapi variant can score an exact match below zero when the corpus is one chunk, because every idf is negative and its floor is a fraction of that negative mean. Non-positive idf values are raised to the variant's epsilon (0.25) so a lone chunk still matches.
+
+The BM25 index is an in-memory `BM25Okapi` built from a list of chunks, so eval can construct it without Postgres. A per-workspace version counter is incremented after an ingest or delete commits. The next query rebuilds. `score` on a hit stays the number that mode ranked by (cosine, BM25, or RRF). `vector_score`, `vector_rank`, `bm25_score`, `bm25_rank`, and `fused_score` are optional and null when that stage did not return the chunk. RRF uses 1-based ranks and `1 / (k + rank)` with k = 60.
+
+**Cost.** `rooftop` does not match `roof`. A query that is already reading chunks when an ingest commits can answer once from the previous index; the following query rebuilds.
+

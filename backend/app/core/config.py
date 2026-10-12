@@ -58,6 +58,12 @@ class Settings(BaseSettings):
 
     # How many chunks to retrieve for an answer. A request can override this, up to the cap.
     retrieval_k: int = Field(default=5, alias="RETRIEVAL_K", ge=1, le=RETRIEVAL_MAX_K)
+    # Hybrid candidate lists. N1 is vector, N2 is BM25. RRF constant is retrieval_rrf_k.
+    # final_k caps the fused list; a request can ask for fewer.
+    retrieval_n1: int = Field(default=20, alias="RETRIEVAL_N1", ge=1)
+    retrieval_n2: int = Field(default=20, alias="RETRIEVAL_N2", ge=1)
+    retrieval_rrf_k: int = Field(default=60, alias="RETRIEVAL_RRF_K", ge=1)
+    retrieval_final_k: int = Field(default=20, alias="RETRIEVAL_FINAL_K", ge=1)
     # Prior turns passed to the follow-up rewrite. The answer itself does not see them.
     conversation_history_messages: int = Field(
         default=6, alias="CONVERSATION_HISTORY_MESSAGES", ge=0

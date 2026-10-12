@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import RETRIEVAL_MAX_K
 from app.db.models import MessageRole, SourceType
+from app.rag.retrieval.base import RetrievalMode
 
 # HTTP contract, not an environment setting. k shares the retrieval cap.
 ASK_MAX_QUESTION_CHARS = 4000
@@ -24,6 +25,7 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=1, max_length=ASK_MAX_QUESTION_CHARS)
     conversation_id: uuid.UUID | None = None
     k: int | None = Field(default=None, ge=1, le=ASK_MAX_K)
+    mode: RetrievalMode = RetrievalMode.HYBRID
 
     @field_validator("question")
     @classmethod
@@ -47,6 +49,11 @@ class CitationRead(BaseModel):
     paragraph_end: int
     text: str
     source_uri: str | None
+    vector_score: float | None = None
+    vector_rank: int | None = None
+    bm25_score: float | None = None
+    bm25_rank: int | None = None
+    fused_score: float | None = None
 
 
 class RetrievedSourceRead(CitationRead):

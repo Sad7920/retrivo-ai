@@ -29,6 +29,8 @@ dependencies = [
     "transformers>=5.19.0",
     # Official Gemini SDK. Pinned to the 2.29 API: HttpOptions.timeout is milliseconds.
     "google-genai>=2.29.0",
+    # BM25Okapi. The corpus is pre-tokenized; we do not use the library's tokenizer.
+    "rank-bm25>=0.2.2",
 ]
 
 [dependency-groups]

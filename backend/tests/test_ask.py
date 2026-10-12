@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.db.models import Chunk
 from app.llm.types import RATE_LIMIT_MESSAGE, LLMRateLimitError
 from app.rag.prompts import INSUFFICIENT_EVIDENCE
-from app.rag.vector_store import VectorHit
+from app.rag.retrieval.base import RetrievalMode, RetrievedChunk, Retriever
+from app.rag.retrieval.service import execute as execute_retrieval
 from tests.conftest import FIXTURES_DIR, AsUser
 from tests.fakes import FakeLLMClient
 from tests.pdf_factory import make_pdf
@@ -217,15 +218,19 @@ def test_persistence_follow_up_rewrite_and_delete(
     as_user: AsUser, llm: FakeLLMClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     queries: list[str] = []
-    from app.rag import answer as answer_mod
+    original = execute_retrieval
 
-    original = answer_mod.retrieve
-
-    def _spy(workspace_id: uuid.UUID, query: str, k: int) -> list[VectorHit]:
+    def _spy(
+        workspace_id: uuid.UUID,
+        query: str,
+        k: int,
+        mode: RetrievalMode,
+        bm25: Retriever | None,
+    ) -> list[RetrievedChunk]:
         queries.append(query)
-        return original(workspace_id, query, k)
+        return original(workspace_id, query, k, mode, bm25)
 
-    monkeypatch.setattr(answer_mod, "retrieve", _spy)
+    monkeypatch.setattr("app.api.ask_service.execute", _spy)
 
     client, workspace_id = _workspace(as_user, name="Thread")
     _upload_markdown(client, workspace_id)

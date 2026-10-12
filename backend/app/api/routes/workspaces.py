@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import CurrentUser, DbSession, OwnedWorkspace
 from app.db.models import Workspace
 from app.ingestion.storage import delete_workspace_uploads
+from app.rag.retrieval.cache import invalidate_bm25
 from app.rag.vector_store import get_vector_store
 from app.schemas.workspace import WorkspaceCreate, WorkspaceRead, WorkspaceUpdate
 
@@ -69,4 +70,5 @@ def delete_workspace(workspace: OwnedWorkspace, db: DbSession) -> None:
     get_vector_store().delete_workspace(workspace_id)
     db.delete(workspace)
     db.commit()
+    invalidate_bm25(workspace_id)
     delete_workspace_uploads(workspace_id)

@@ -73,6 +73,7 @@ async def ask_workspace(
         conversation=conversation,
         question=payload.question,
         k=k,
+        mode=payload.mode,
     )
     if _wants_stream(request, stream):
         return StreamingResponse(

@@ -37,6 +37,7 @@ from app.ingestion.storage import (
     sha256_hex,
 )
 from app.ingestion.tasks import parse_document_task
+from app.rag.retrieval.cache import invalidate_bm25
 from app.rag.vector_store import get_vector_store
 from app.schemas.document import BlockList, BlockRead, DocumentRead, DuplicateDocument, UrlIngest
 
@@ -291,4 +292,5 @@ def delete_document(document: OwnedDocument, db: DbSession) -> None:
     get_vector_store().delete_by_document(workspace_id, document_id)
     db.delete(document)
     db.commit()
+    invalidate_bm25(workspace_id)
     delete_upload(storage_path)

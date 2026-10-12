@@ -24,6 +24,7 @@ from app.ingestion.schemas import ParsedDocument
 from app.ingestion.storage import read_upload
 from app.rag import embeddings
 from app.rag.chunking import SourceBlock, chunk_blocks
+from app.rag.retrieval.cache import invalidate_bm25
 from app.rag.vector_store import ChunkMetadata, get_vector_store
 
 logger = logging.getLogger(__name__)
@@ -200,6 +201,7 @@ def _index(
     document.status = DocumentStatus.READY
     document.error = None
     db.commit()
+    invalidate_bm25(document.workspace_id)
     logger.info(
         "document indexed",
         extra={

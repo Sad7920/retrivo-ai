@@ -1,4 +1,4 @@
-"""Retrieve a query and build the cited-answer prompt. No database session."""
+"""Build the cited-answer prompt. Retrieval lives in app.rag.retrieval."""
 
 from __future__ import annotations
 
@@ -8,10 +8,8 @@ from dataclasses import dataclass
 from app import llm as llm_api
 from app.db.models import Conversation, Message, MessageRole
 from app.llm.types import ChatMessage, LLMUsage
-from app.rag import embeddings
 from app.rag.citations import SourceChunk, clean_answer, format_source, strip_markers
 from app.rag.prompts import ANSWER_SYSTEM, INSUFFICIENT_EVIDENCE, REWRITE_SYSTEM
-from app.rag.vector_store import VectorHit, get_vector_store
 
 _REWRITE_MAX_CHARS = 500
 _HISTORY_SNIPPET_CHARS = 400
@@ -42,14 +40,6 @@ class CompletedAnswer:
     latency_ms: int
     usage: LLMUsage | None
     model: str | None
-
-
-def retrieve(workspace_id: uuid.UUID, query: str, k: int) -> list[VectorHit]:
-    """Embed the query and return the nearest chunks. No database access."""
-    if k < 1 or not query.strip():
-        return []
-    vector = embeddings.get_embedder().embed_query(query)
-    return get_vector_store().query(workspace_id, vector, k)
 
 
 def rewrite_question(history: list[Message], question: str) -> tuple[str, LLMUsage | None]:

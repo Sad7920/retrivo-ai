@@ -1,4 +1,4 @@
-"""Debug semantic search over one workspace's chunks."""
+"""Debug search over one workspace's chunks."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from sqlalchemy import select
 
 from app.api.deps import DbSession, OwnedWorkspace
 from app.db.models import Chunk, Document
-from app.rag import embeddings
-from app.rag.vector_store import VectorHit, get_vector_store
+from app.rag.retrieval.base import RetrievedChunk, ranking_score
+from app.rag.retrieval.service import retrieve_workspace
 from app.schemas.search import SearchHit, SearchQuery
 
 router = APIRouter(prefix="/workspaces", tags=["search"])
@@ -23,12 +23,11 @@ def search_workspace(
     db: DbSession,
     params: Annotated[SearchQuery, Query()],
 ) -> list[SearchHit]:
-    vector = embeddings.get_embedder().embed_query(params.q)
-    hits = get_vector_store().query(workspace.id, vector, params.k)
+    hits = retrieve_workspace(db, workspace.id, params.q, params.k, params.mode)
     return _hits(db, workspace.id, hits)
 
 
-def _hits(db: DbSession, workspace_id: uuid.UUID, hits: list[VectorHit]) -> list[SearchHit]:
+def _hits(db: DbSession, workspace_id: uuid.UUID, hits: list[RetrievedChunk]) -> list[SearchHit]:
     if not hits:
         return []
 
@@ -55,7 +54,7 @@ def _hits(db: DbSession, workspace_id: uuid.UUID, hits: list[VectorHit]) -> list
         results.append(
             SearchHit(
                 id=row.id,
-                score=hit.score,
+                score=ranking_score(hit),
                 document_id=row.document_id,
                 document_name=names.get(row.document_id, ""),
                 page_start=row.page_start,
@@ -64,6 +63,11 @@ def _hits(db: DbSession, workspace_id: uuid.UUID, hits: list[VectorHit]) -> list
                 paragraph_start=row.paragraph_start,
                 paragraph_end=row.paragraph_end,
                 text=row.text,
+                vector_score=hit.vector_score,
+                vector_rank=hit.vector_rank,
+                bm25_score=hit.bm25_score,
+                bm25_rank=hit.bm25_rank,
+                fused_score=hit.fused_score,
             )
         )
     return results

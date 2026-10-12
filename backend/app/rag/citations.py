@@ -34,6 +34,11 @@ class SourceChunk:
     text: str
     source_uri: str | None
     score: float
+    vector_score: float | None = None
+    vector_rank: int | None = None
+    bm25_score: float | None = None
+    bm25_rank: int | None = None
+    fused_score: float | None = None
 
 
 class CitationFilter:
@@ -117,6 +122,11 @@ def citation_dict(source: SourceChunk) -> dict[str, object]:
         "paragraph_end": source.paragraph_end,
         "text": source.text,
         "source_uri": source.source_uri,
+        "vector_score": source.vector_score,
+        "vector_rank": source.vector_rank,
+        "bm25_score": source.bm25_score,
+        "bm25_rank": source.bm25_rank,
+        "fused_score": source.fused_score,
     }
 
 
