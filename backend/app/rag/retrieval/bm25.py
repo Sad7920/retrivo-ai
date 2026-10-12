@@ -9,6 +9,11 @@ from rank_bm25 import BM25Okapi
 from app.rag.retrieval.base import IndexChunk, RetrievedChunk
 from app.rag.retrieval.tokenize import tokenize
 
+# rank_bm25 Okapi defaults. Passed explicitly so a library bump cannot move them.
+BM25_K1 = 1.5
+BM25_B = 0.75
+BM25_EPSILON = 0.25
+
 
 class BM25Retriever:
     """Okapi BM25. Build it from chunks so eval can skip Postgres."""
@@ -21,14 +26,13 @@ class BM25Retriever:
         if not self._chunks or not any(tokenized):
             self._index: BM25Okapi | None = None
             return
-        self._index = BM25Okapi(tokenized)
+        self._index = BM25Okapi(tokenized, k1=BM25_K1, b=BM25_B, epsilon=BM25_EPSILON)
         # Okapi floors a negative idf at epsilon times the mean idf. With a single
         # chunk every idf is negative, so the floor is negative and an exact match
         # scores below zero. Keep that floor positive.
-        floor = self._index.epsilon
         for term, idf in self._index.idf.items():
             if idf <= 0:
-                self._index.idf[term] = floor
+                self._index.idf[term] = BM25_EPSILON
 
     def retrieve(self, query: str, k: int) -> list[RetrievedChunk]:
         if k < 1 or self._index is None or not query.strip():

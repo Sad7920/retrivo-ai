@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+# Cormack, Clarke, and Buettcher. Settings.retrieval_rrf_k uses the same default.
+RRF_K = 60
+
 
 def reciprocal_rank_fusion(
     rankings: Sequence[Sequence[str]],
     *,
-    k: int = 60,
+    k: int = RRF_K,
 ) -> list[tuple[str, float]]:
     """Fuse best-first id lists.
 

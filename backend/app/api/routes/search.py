@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.api.deps import DbSession, OwnedWorkspace
 from app.db.models import Chunk, Document
-from app.rag.retrieval.base import RetrievedChunk, ranking_score
+from app.rag.retrieval.base import RetrievedChunk, ranking_score, stage_scores
 from app.rag.retrieval.service import retrieve_workspace
 from app.schemas.search import SearchHit, SearchQuery
 
@@ -63,11 +63,7 @@ def _hits(db: DbSession, workspace_id: uuid.UUID, hits: list[RetrievedChunk]) ->
                 paragraph_start=row.paragraph_start,
                 paragraph_end=row.paragraph_end,
                 text=row.text,
-                vector_score=hit.vector_score,
-                vector_rank=hit.vector_rank,
-                bm25_score=hit.bm25_score,
-                bm25_rank=hit.bm25_rank,
-                fused_score=hit.fused_score,
+                **stage_scores(hit),
             )
         )
     return results

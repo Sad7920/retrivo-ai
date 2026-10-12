@@ -20,7 +20,13 @@ from app.rag import answer as rag_answer
 from app.rag.answer import CompletedAnswer, Turn
 from app.rag.citations import CitationFilter, SourceChunk, citation_dict
 from app.rag.prompts import INSUFFICIENT_EVIDENCE
-from app.rag.retrieval.base import RetrievalMode, RetrievedChunk, ranking_score
+from app.rag.retrieval.base import (
+    DEFAULT_RETRIEVAL_MODE,
+    RetrievalMode,
+    RetrievedChunk,
+    ranking_score,
+    stage_scores,
+)
 from app.rag.retrieval.service import bm25_retriever, execute
 from app.schemas.ask import (
     SSE_CITATIONS,
@@ -73,11 +79,7 @@ def load_sources(
                 text=chunk.text,
                 source_uri=document.source_uri,
                 score=ranking_score(hit),
-                vector_score=hit.vector_score,
-                vector_rank=hit.vector_rank,
-                bm25_score=hit.bm25_score,
-                bm25_rank=hit.bm25_rank,
-                fused_score=hit.fused_score,
+                **stage_scores(hit),
             )
         )
     return sources
@@ -108,7 +110,7 @@ async def prepare_turn(
     conversation: Conversation,
     question: str,
     k: int,
-    mode: RetrievalMode = RetrievalMode.HYBRID,
+    mode: RetrievalMode = DEFAULT_RETRIEVAL_MODE,
 ) -> Turn:
     started = time.perf_counter()
     history = load_history(db, conversation)

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
+from collections.abc import Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,11 +34,17 @@ def bm25_retriever(db: Session, workspace_id: uuid.UUID) -> BM25Retriever:
     if cached is not None:
         return cached
     chunks = load_index_chunks(db, workspace_id)
+    started = time.perf_counter()
     retriever = BM25Retriever(chunks)
+    build_ms = round((time.perf_counter() - started) * 1000)
     if cache.put(workspace_id, version, retriever):
         logger.info(
             "bm25 index built",
-            extra={"workspace_id": str(workspace_id), "chunks": len(chunks)},
+            extra={
+                "workspace_id": str(workspace_id),
+                "chunks": len(chunks),
+                "build_ms": build_ms,
+            },
         )
     return retriever
 
@@ -53,11 +61,11 @@ def execute(
         return []
     vector = VectorRetriever(workspace_id)
     if mode is RetrievalMode.VECTOR:
-        return vector.retrieve(query, k)
+        return _run(workspace_id, mode, lambda: vector.retrieve(query, k), "vector")
     if bm25 is None:
         raise ValueError("bm25 retriever is required")
     if mode is RetrievalMode.BM25:
-        return bm25.retrieve(query, k)
+        return _run(workspace_id, mode, lambda: bm25.retrieve(query, k), "bm25")
     settings = get_settings()
     hybrid = HybridRetriever(
         vector,
@@ -66,8 +74,33 @@ def execute(
         n2=settings.retrieval_n2,
         rrf_k=settings.retrieval_rrf_k,
         final_k=settings.retrieval_final_k,
+        workspace_id=workspace_id,
     )
     return hybrid.retrieve(query, k)
+
+
+def _run(
+    workspace_id: uuid.UUID,
+    mode: RetrievalMode,
+    retrieve: Callable[[], list[RetrievedChunk]],
+    stage: str,
+) -> list[RetrievedChunk]:
+    started = time.perf_counter()
+    hits = retrieve()
+    elapsed_ms = round((time.perf_counter() - started) * 1000)
+    logger.info(
+        "retrieved chunks",
+        extra={
+            "workspace_id": str(workspace_id),
+            "mode": mode.value,
+            "hits": len(hits),
+            "vector_candidates": len(hits) if stage == "vector" else None,
+            "bm25_candidates": len(hits) if stage == "bm25" else None,
+            "vector_ms": elapsed_ms if stage == "vector" else None,
+            "bm25_ms": elapsed_ms if stage == "bm25" else None,
+        },
+    )
+    return hits
 
 
 def retrieve_workspace(

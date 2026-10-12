@@ -11,6 +11,7 @@ import uuid
 from dataclasses import dataclass
 
 from app.db.models import SourceType
+from app.rag.retrieval.base import stage_scores
 
 # A marker we are still reading is at most "[20]" (k is capped at 20).
 _MAX_HOLD = 6
@@ -122,11 +123,7 @@ def citation_dict(source: SourceChunk) -> dict[str, object]:
         "paragraph_end": source.paragraph_end,
         "text": source.text,
         "source_uri": source.source_uri,
-        "vector_score": source.vector_score,
-        "vector_rank": source.vector_rank,
-        "bm25_score": source.bm25_score,
-        "bm25_rank": source.bm25_rank,
-        "fused_score": source.fused_score,
+        **stage_scores(source),
     }
 
 

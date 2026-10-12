@@ -62,6 +62,7 @@ class Settings(BaseSettings):
     # final_k caps the fused list; a request can ask for fewer.
     retrieval_n1: int = Field(default=20, alias="RETRIEVAL_N1", ge=1)
     retrieval_n2: int = Field(default=20, alias="RETRIEVAL_N2", ge=1)
+    # 60 matches app.rag.retrieval.rrf.RRF_K. Core does not import the retriever.
     retrieval_rrf_k: int = Field(default=60, alias="RETRIEVAL_RRF_K", ge=1)
     retrieval_final_k: int = Field(default=20, alias="RETRIEVAL_FINAL_K", ge=1)
     # Prior turns passed to the follow-up rewrite. The answer itself does not see them.

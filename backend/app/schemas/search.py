@@ -2,7 +2,7 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from app.rag.retrieval.base import RetrievalMode
+from app.rag.retrieval.base import DEFAULT_RETRIEVAL_MODE, RetrievalMode
 
 # Bounds for the debug search query. Kept as constants so the HTTP contract
 # (default 5, max 20) is not an environment setting.
@@ -15,7 +15,7 @@ class SearchQuery(BaseModel):
 
     q: str = Field(min_length=1)
     k: int = Field(default=SEARCH_DEFAULT_K, ge=1, le=SEARCH_MAX_K)
-    mode: RetrievalMode = RetrievalMode.HYBRID
+    mode: RetrievalMode = DEFAULT_RETRIEVAL_MODE
 
 
 class SearchHit(BaseModel):
