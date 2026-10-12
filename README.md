@@ -12,10 +12,10 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M1.5.** Workspaces, Clerk auth, document ingestion, local
-semantic search, a cited answer, and the workspace UI. Upload a PDF or Markdown
-file, or a public URL, from `/app/w/{id}`. Parsing and embedding run in the
-background: the document moves to `ready` once its chunks are in Postgres and
+**Status: milestone M2.2.** Workspaces, Clerk auth, document ingestion, local
+semantic search, a cross-encoder re-rank, a cited answer, and the workspace UI.
+Upload a PDF or Markdown file, or a public URL, from `/app/w/{id}`. Parsing and
+embedding run in the background: the document moves to `ready` once its chunks are in Postgres and
 Chroma. Asking a question streams the answer over server-sent events; each
 `[n]` marker is a citation chip that opens the supporting chunk. A question the
 documents do not support is answered with "I do not have enough evidence to
@@ -125,8 +125,8 @@ npm run dev
 ```bash
 # Backend
 cd backend
-uv run alembic upgrade head   # M1.4 adds conversations and messages
-uv run pytest          # 120 tests; the live Gemini test is skipped
+uv run alembic upgrade head   # includes the message retrieval trace
+uv run pytest          # 129 tests; the live Gemini test is skipped
 # uv run pytest -m "not slow"  # skips the tests that load the real embedding model
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
@@ -165,8 +165,8 @@ with `?c=`.
 | GET | `/documents/{id}` | required | Includes `block_count` and `chunk_count`. 404 if not yours |
 | GET | `/documents/{id}/blocks` | required | Parsed blocks; `limit` and `offset` |
 | DELETE | `/documents/{id}` | required | Also deletes the document's vectors. 404 if not yours |
-| GET | `/workspaces/{id}/search` | required | Debug search. `q` is required, `k` defaults to 5 (max 20), `mode` is `vector`, `bm25`, or `hybrid` (default) |
-| POST | `/workspaces/{id}/ask` | required | `{question, conversation_id?, k?, mode?}`. `mode` is `vector`, `bm25`, or `hybrid` (default). JSON, or SSE with `?stream=true` or `Accept: text/event-stream` |
+| GET | `/workspaces/{id}/search` | required | Debug search. `q` is required, `k` defaults to 5 (max 20), `mode` is `vector`, `bm25`, or `hybrid` (default). `rerank` is optional |
+| POST | `/workspaces/{id}/ask` | required | `{question, conversation_id?, k?, mode?, rerank?}`. `mode` is `vector`, `bm25`, or `hybrid` (default). JSON, or SSE with `?stream=true` or `Accept: text/event-stream` |
 | GET | `/workspaces/{id}/conversations` | required | Newest first. 404 if the workspace is not yours |
 | GET | `/conversations/{id}/messages` | required | Oldest first. 404 if the conversation is not yours |
 | DELETE | `/conversations/{id}` | required | 404 if it is not yours |
@@ -195,15 +195,35 @@ Answers use Gemini. Set `GEMINI_API_KEY` and, if you want a different model,
 (`GEMINI_RETRY_BASE_SECONDS`, default 0.5). The Gemini free tier returns 429
 often; once those retries are spent the API answers with a fixed sentence and
 does not pass through the provider's error body. The retrieval
-depth is `RETRIEVAL_K` (default 5); a request can pass a smaller `k`, up to 20.
+depth is `FINAL_K` (default 5); a request can pass `k`, up to 20.
 `mode` on `/search` and `/ask` is `vector`, `bm25`, or `hybrid` (the default).
 Hybrid takes the top `RETRIEVAL_N1` vector hits and the top `RETRIEVAL_N2` BM25
 hits (both default 20), fuses them with Reciprocal Rank Fusion at
-`RETRIEVAL_RRF_K` (default 60), and returns at most `RETRIEVAL_FINAL_K`
-(default 20), or fewer when the request asks for a smaller `k`. The BM25 index
-is cached per workspace and rebuilt on the next query after a document is
-indexed or deleted. `score` is the ranking score for the selected mode. Vector,
-BM25, and fused scores are extra optional fields on a hit.
+`RETRIEVAL_RRF_K` (default 60). When `RERANK_ENABLED` is true (the default),
+that fused list is the top `RERANK_CANDIDATES` (default 24) and a cross-encoder
+(`RERANK_MODEL`, default `cross-encoder/ms-marco-MiniLM-L-6-v2`) re-ranks it
+down to `k`. Set `RERANK_MODEL` to `BAAI/bge-reranker-base` to swap the scorer.
+`"rerank": false` on the request skips the stage. If the model fails to load,
+the answer still returns and the order stays the fused order. With re-ranking
+off, the fused list is capped by `RETRIEVAL_FINAL_K` (default 20). The BM25
+index is cached per workspace and rebuilt on the next query after a document is
+indexed or deleted. `score` is the re-rank score when that stage ran, otherwise
+the score for the selected mode. Vector, BM25, fused, and re-rank scores are
+extra optional fields on a hit. The `done` event and the assistant message
+include `retrieval_trace` (`embed_ms`, `vector_ms`, `bm25_ms`, `fusion_ms`,
+`rerank_ms`, `llm_ms`).
+
+Per-stage latency for a small local corpus:
+
+```bash
+cd backend
+uv run python scripts/bench_retrieval.py -n 20
+```
+
+The first run downloads the embedding model and the cross-encoder. The printed
+table is p50 and p95 milliseconds for each stage. `llm_ms` is 0 here; that
+timer is the answer call on `/ask`.
+
 Follow-up questions are rewritten into a standalone query using the last
 `CONVERSATION_HISTORY_MESSAGES` (default 6) before retrieval. The answer itself
 is generated only from the retrieved chunks. Each citation includes the chunk

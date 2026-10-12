@@ -23,8 +23,8 @@ def search_workspace(
     db: DbSession,
     params: Annotated[SearchQuery, Query()],
 ) -> list[SearchHit]:
-    hits = retrieve_workspace(db, workspace.id, params.q, params.k, params.mode)
-    return _hits(db, workspace.id, hits)
+    result = retrieve_workspace(db, workspace.id, params.q, params.k, params.mode, params.rerank)
+    return _hits(db, workspace.id, result.chunks)
 
 
 def _hits(db: DbSession, workspace_id: uuid.UUID, hits: list[RetrievedChunk]) -> list[SearchHit]:

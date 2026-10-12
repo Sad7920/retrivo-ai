@@ -26,6 +26,8 @@ class AskRequest(BaseModel):
     conversation_id: uuid.UUID | None = None
     k: int | None = Field(default=None, ge=1, le=ASK_MAX_K)
     mode: RetrievalMode = DEFAULT_RETRIEVAL_MODE
+    # None follows RERANK_ENABLED. Set false to compare fused order in evals.
+    rerank: bool | None = None
 
     @field_validator("question")
     @classmethod
@@ -54,6 +56,8 @@ class CitationRead(BaseModel):
     bm25_score: float | None = None
     bm25_rank: int | None = None
     fused_score: float | None = None
+    rerank_score: float | None = None
+    rerank_rank: int | None = None
 
 
 class RetrievedSourceRead(CitationRead):
@@ -65,6 +69,15 @@ class TokenUsageRead(BaseModel):
     completion_tokens: int | None = None
 
 
+class RetrievalTraceRead(BaseModel):
+    embed_ms: int
+    vector_ms: int
+    bm25_ms: int
+    fusion_ms: int
+    rerank_ms: int
+    llm_ms: int
+
+
 class AskResponse(BaseModel):
     conversation_id: uuid.UUID
     message_id: uuid.UUID
@@ -74,6 +87,7 @@ class AskResponse(BaseModel):
     latency_ms: int
     usage: TokenUsageRead | None
     model: str | None
+    retrieval_trace: RetrievalTraceRead
 
 
 class ConversationRead(BaseModel):
@@ -95,6 +109,7 @@ class MessageRead(BaseModel):
     citations: list[CitationRead] | None
     latency_ms: int | None
     token_usage: TokenUsageRead | None
+    retrieval_trace: RetrievalTraceRead | None = None
     created_at: datetime
 
 
@@ -118,6 +133,7 @@ class DoneEvent(BaseModel):
     latency_ms: int
     usage: TokenUsageRead | None
     model: str | None
+    retrieval_trace: RetrievalTraceRead
 
 
 class ErrorEvent(BaseModel):

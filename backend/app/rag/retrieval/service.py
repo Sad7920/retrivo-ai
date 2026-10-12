@@ -6,13 +6,22 @@ import logging
 import time
 import uuid
 from collections.abc import Callable
+from dataclasses import replace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.db.models import Chunk
-from app.rag.retrieval.base import IndexChunk, RetrievalMode, RetrievedChunk, Retriever
+from app.rag.rerank import rerank_chunks
+from app.rag.retrieval.base import (
+    IndexChunk,
+    RetrievalMode,
+    RetrievalResult,
+    RetrievalTrace,
+    RetrievedChunk,
+    Retriever,
+)
 from app.rag.retrieval.bm25 import BM25Retriever
 from app.rag.retrieval.cache import get_bm25_cache
 from app.rag.retrieval.hybrid import HybridRetriever
@@ -55,39 +64,73 @@ def execute(
     k: int,
     mode: RetrievalMode,
     bm25: Retriever | None,
-) -> list[RetrievedChunk]:
-    """Run one mode. No database. `bm25` is required unless `mode` is vector."""
+    rerank: bool | None = None,
+) -> RetrievalResult:
+    """Run one mode. No database. `bm25` is required unless `mode` is vector.
+
+    Hybrid re-ranks when ``rerank`` is true, or when it is omitted and
+    ``RERANK_ENABLED`` is set. Vector and BM25 do not re-rank. ``k`` is how
+    many chunks to keep after that step.
+    """
     if k < 1 or not query.strip():
-        return []
+        return RetrievalResult(chunks=[], trace=RetrievalTrace())
     vector = VectorRetriever(workspace_id)
     if mode is RetrievalMode.VECTOR:
-        return _run(workspace_id, mode, lambda: vector.retrieve(query, k), "vector")
+        return _timed_stage(workspace_id, mode, vector, lambda: vector.retrieve(query, k), "vector")
     if bm25 is None:
         raise ValueError("bm25 retriever is required")
     if mode is RetrievalMode.BM25:
-        return _run(workspace_id, mode, lambda: bm25.retrieve(query, k), "bm25")
+        return _timed_stage(workspace_id, mode, bm25, lambda: bm25.retrieve(query, k), "bm25")
     settings = get_settings()
+    use_rerank = settings.rerank_enabled if rerank is None else rerank
+    pool = settings.rerank_candidates if use_rerank else k
+    cap = settings.rerank_candidates if use_rerank else settings.retrieval_final_k
     hybrid = HybridRetriever(
         vector,
         bm25,
         n1=settings.retrieval_n1,
         n2=settings.retrieval_n2,
         rrf_k=settings.retrieval_rrf_k,
-        final_k=settings.retrieval_final_k,
+        final_k=cap,
         workspace_id=workspace_id,
     )
-    return hybrid.retrieve(query, k)
+    hits = hybrid.retrieve(query, pool)
+    trace = hybrid.trace
+    if use_rerank:
+        candidates = len(hits)
+        hits, rerank_ms = rerank_chunks(query, hits, k)
+        trace = replace(trace, rerank_ms=rerank_ms)
+        logger.info(
+            "rerank stage finished",
+            extra={
+                "workspace_id": str(workspace_id),
+                "candidates": candidates,
+                "hits": len(hits),
+                "rerank_ms": rerank_ms,
+            },
+        )
+    return RetrievalResult(chunks=hits, trace=trace)
 
 
-def _run(
+def _timed_stage(
     workspace_id: uuid.UUID,
     mode: RetrievalMode,
+    retriever: Retriever,
     retrieve: Callable[[], list[RetrievedChunk]],
     stage: str,
-) -> list[RetrievedChunk]:
+) -> RetrievalResult:
     started = time.perf_counter()
     hits = retrieve()
     elapsed_ms = round((time.perf_counter() - started) * 1000)
+    if stage == "vector":
+        embed_ms = getattr(retriever, "embed_ms", None)
+        vector_ms = getattr(retriever, "vector_ms", None)
+        if isinstance(embed_ms, int) and isinstance(vector_ms, int):
+            trace = RetrievalTrace(embed_ms=embed_ms, vector_ms=vector_ms)
+        else:
+            trace = RetrievalTrace(vector_ms=elapsed_ms)
+    else:
+        trace = RetrievalTrace(bm25_ms=elapsed_ms)
     logger.info(
         "retrieved chunks",
         extra={
@@ -96,11 +139,12 @@ def _run(
             "hits": len(hits),
             "vector_candidates": len(hits) if stage == "vector" else None,
             "bm25_candidates": len(hits) if stage == "bm25" else None,
-            "vector_ms": elapsed_ms if stage == "vector" else None,
-            "bm25_ms": elapsed_ms if stage == "bm25" else None,
+            "embed_ms": trace.embed_ms,
+            "vector_ms": trace.vector_ms,
+            "bm25_ms": trace.bm25_ms,
         },
     )
-    return hits
+    return RetrievalResult(chunks=hits, trace=trace)
 
 
 def retrieve_workspace(
@@ -109,6 +153,7 @@ def retrieve_workspace(
     query: str,
     k: int,
     mode: RetrievalMode,
-) -> list[RetrievedChunk]:
+    rerank: bool | None = None,
+) -> RetrievalResult:
     bm25 = None if mode is RetrievalMode.VECTOR else bm25_retriever(db, workspace_id)
-    return execute(workspace_id, query, k, mode, bm25)
+    return execute(workspace_id, query, k, mode, bm25, rerank)

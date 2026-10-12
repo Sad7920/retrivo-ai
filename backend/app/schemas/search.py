@@ -11,18 +11,23 @@ SEARCH_MAX_K = 20
 
 
 class SearchQuery(BaseModel):
-    """Debug search. `k` is how many chunks to return. `mode` selects the ranker."""
+    """Debug search. `k` is how many chunks to return. `mode` selects the ranker.
+
+    `rerank` applies to hybrid mode. Omit it to follow RERANK_ENABLED.
+    """
 
     q: str = Field(min_length=1)
     k: int = Field(default=SEARCH_DEFAULT_K, ge=1, le=SEARCH_MAX_K)
     mode: RetrievalMode = DEFAULT_RETRIEVAL_MODE
+    rerank: bool | None = None
 
 
 class SearchHit(BaseModel):
     """One debug search result.
 
-    `score` is the ranking score for `mode`: cosine similarity, BM25, or RRF.
-    The stage fields are set only for stages that returned the chunk.
+    `score` is the ranking score: the re-rank score when present, otherwise
+    cosine similarity, BM25, or RRF. Stage fields stay null when that stage
+    did not return the chunk.
     """
 
     id: str
@@ -40,3 +45,5 @@ class SearchHit(BaseModel):
     bm25_score: float | None = None
     bm25_rank: int | None = None
     fused_score: float | None = None
+    rerank_score: float | None = None
+    rerank_rank: int | None = None

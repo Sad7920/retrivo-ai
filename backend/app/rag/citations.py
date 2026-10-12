@@ -40,6 +40,8 @@ class SourceChunk:
     bm25_score: float | None = None
     bm25_rank: int | None = None
     fused_score: float | None = None
+    rerank_score: float | None = None
+    rerank_rank: int | None = None
 
 
 class CitationFilter:

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.db.models import Chunk
 from app.llm.types import RATE_LIMIT_MESSAGE, LLMRateLimitError
 from app.rag.prompts import INSUFFICIENT_EVIDENCE
-from app.rag.retrieval.base import RetrievalMode, RetrievedChunk, Retriever
+from app.rag.retrieval.base import RetrievalMode, RetrievalResult, Retriever
 from app.rag.retrieval.service import execute as execute_retrieval
 from tests.conftest import FIXTURES_DIR, AsUser
 from tests.fakes import FakeLLMClient
@@ -226,9 +226,10 @@ def test_persistence_follow_up_rewrite_and_delete(
         k: int,
         mode: RetrievalMode,
         bm25: Retriever | None,
-    ) -> list[RetrievedChunk]:
+        rerank: bool | None = None,
+    ) -> RetrievalResult:
         queries.append(query)
-        return original(workspace_id, query, k, mode, bm25)
+        return original(workspace_id, query, k, mode, bm25, rerank)
 
     monkeypatch.setattr("app.api.ask_service.execute", _spy)
 

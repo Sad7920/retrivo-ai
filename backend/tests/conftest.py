@@ -25,6 +25,9 @@ os.environ.setdefault("FRONTEND_ORIGIN", "http://localhost:3000")
 os.environ.setdefault("APP_VERSION", "0.1.0-test")
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+# Production defaults re-ranking on. Force it off here so the suite never
+# downloads the cross-encoder. Tests that need it pass a stub.
+os.environ["RERANK_ENABLED"] = "false"
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, event  # noqa: E402

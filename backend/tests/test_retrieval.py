@@ -218,9 +218,10 @@ def test_execute_reads_fusion_settings(monkeypatch: pytest.MonkeyPatch) -> None:
         "app.rag.retrieval.service.VectorRetriever",
         lambda _workspace_id: _Vector(),
     )
-    hits = execute(uuid.uuid4(), IDENTIFIER, 10, RetrievalMode.HYBRID, _BM25())
-    assert len(hits) == 1
-    assert hits[0].fused_score == pytest.approx(1 / (10 + 1) + 1 / (10 + 1))
+    result = execute(uuid.uuid4(), IDENTIFIER, 10, RetrievalMode.HYBRID, _BM25())
+    assert len(result.chunks) == 1
+    assert result.chunks[0].fused_score == pytest.approx(1 / (10 + 1) + 1 / (10 + 1))
+    assert result.trace.fusion_ms >= 0
 
 
 def _ready_markdown(client: TestClient, workspace_id: str, name: str, text: str) -> str:

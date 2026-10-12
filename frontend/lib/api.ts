@@ -72,6 +72,15 @@ export type TokenUsage = {
   completion_tokens: number | null;
 };
 
+export type RetrievalTrace = {
+  embed_ms: number;
+  vector_ms: number;
+  bm25_ms: number;
+  fusion_ms: number;
+  rerank_ms: number;
+  llm_ms: number;
+};
+
 export type ChatMessage = {
   id: string;
   conversation_id: string;
@@ -80,6 +89,7 @@ export type ChatMessage = {
   citations: Citation[] | null;
   latency_ms: number | null;
   token_usage: TokenUsage | null;
+  retrieval_trace: RetrievalTrace | null;
   created_at: string;
 };
 
@@ -101,6 +111,7 @@ export type AskStreamEvent =
         latency_ms: number;
         usage: TokenUsage | null;
         model: string | null;
+        retrieval_trace?: RetrievalTrace;
       };
     }
   | { event: "error"; data: { message: string } };
@@ -354,13 +365,29 @@ function asDone(data: Record<string, unknown>): DoneData {
   ) {
     throw new TypeError("Malformed done event");
   }
-  return {
+  const done: DoneData = {
     conversation_id: data.conversation_id,
     message_id: data.message_id,
     latency_ms: data.latency_ms,
     usage: asUsage(data.usage),
     model: data.model,
   };
+  if (data.retrieval_trace !== undefined) {
+    done.retrieval_trace = asTrace(data.retrieval_trace);
+  }
+  return done;
+}
+
+function asTrace(value: unknown): RetrievalTrace {
+  if (!isRecord(value)) throw new TypeError("Malformed retrieval trace");
+  const stages = ["embed_ms", "vector_ms", "bm25_ms", "fusion_ms", "rerank_ms", "llm_ms"] as const;
+  const trace = {} as RetrievalTrace;
+  for (const stage of stages) {
+    const item = value[stage];
+    if (typeof item !== "number" || item < 0) throw new TypeError("Malformed retrieval trace");
+    trace[stage] = item;
+  }
+  return trace;
 }
 
 function asUsage(value: unknown): TokenUsage | null {

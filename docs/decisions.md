@@ -263,3 +263,13 @@ The BM25 index is an in-memory `BM25Okapi` built from a list of chunks, so eval 
 
 **Cost.** `rooftop` does not match `roof`. A query that is already reading chunks when an ingest commits can answer once from the previous index; the following query rebuilds.
 
+---
+
+## 2026-10-12 — M2.2: Re-rank the fused list, and keep going if the model is missing
+
+**Context.** Hybrid search returns a fused top-k. A cross-encoder can reorder that list, but the weights are another download and the stage has to be skippable for later evals. The ask depth was already `RETRIEVAL_K` (default 5), and the milestone also asks for a `FINAL_K`.
+
+**Decision.** After hybrid fusion, score `RERANK_CANDIDATES` passages (default 24, the middle of the requested 20-30) with `cross-encoder/ms-marco-MiniLM-L-6-v2`. `RERANK_MODEL` swaps in `BAAI/bge-reranker-base`; both are one-logit scorers. `predict` is called with an identity activation so the logit stays raw, and the chunk stores `sigmoid(logit)` as `rerank_score` plus a 1-based `rerank_rank`. Vector, BM25, and fused scores stay on the chunk. `/ask` keeps `FINAL_K` chunks (default 5) unless the request passes `k`. `rerank: false` on the request, or `RERANK_ENABLED=false`, skips the stage and leaves fused order. Vector and BM25 modes do not re-rank. A load or scoring error is logged and the request continues on fused order. Stage milliseconds live on `RetrievalTrace`, go out on the `done` event, and are stored on the assistant message as `retrieval_trace`. `llm_ms` is the answer call only, not the follow-up rewrite. `RETRIEVAL_K` still loads so an old env file does not break, but `/ask` does not read it.
+
+**Cost.** The first re-ranked query downloads the cross-encoder. `RETRIEVAL_K` in an existing `.env` no longer changes ask depth; set `FINAL_K`. A passage the fusion never placed in the candidate pool cannot be rescued by the re-ranker.
+

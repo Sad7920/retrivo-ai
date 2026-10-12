@@ -31,6 +31,7 @@ from app.schemas.ask import (
     DoneEvent,
     ErrorEvent,
     RetrievalEvent,
+    RetrievalTraceRead,
     RetrievedSourceRead,
     TokenEvent,
     TokenUsageRead,
@@ -66,7 +67,7 @@ async def ask_workspace(
     to server-sent events: retrieval, token, citations, done, and error.
     """
     conversation = _conversation(db, workspace.id, payload.conversation_id, payload.question)
-    k = payload.k if payload.k is not None else get_settings().retrieval_k
+    k = payload.k if payload.k is not None else get_settings().final_k
     turn = await prepare_turn(
         db,
         workspace_id=workspace.id,
@@ -74,6 +75,7 @@ async def ask_workspace(
         question=payload.question,
         k=k,
         mode=payload.mode,
+        rerank=payload.rerank,
     )
     if _wants_stream(request, stream):
         return StreamingResponse(
@@ -135,6 +137,7 @@ def _response(completed: CompletedAnswer) -> AskResponse:
         latency_ms=completed.latency_ms,
         usage=usage,
         model=completed.model,
+        retrieval_trace=RetrievalTraceRead.model_validate(completed.trace.as_dict()),
     )
 
 

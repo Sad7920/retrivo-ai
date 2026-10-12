@@ -7,6 +7,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -111,6 +112,7 @@ async def prepare_turn(
     question: str,
     k: int,
     mode: RetrievalMode = DEFAULT_RETRIEVAL_MODE,
+    rerank: bool | None = None,
 ) -> Turn:
     started = time.perf_counter()
     history = load_history(db, conversation)
@@ -121,8 +123,8 @@ async def prepare_turn(
     )
     # A stale BM25 index is rebuilt on this thread. Scoring runs in the worker.
     bm25 = None if mode is RetrievalMode.VECTOR else bm25_retriever(db, workspace_id)
-    hits = await asyncio.to_thread(execute, workspace_id, standalone, k, mode, bm25)
-    sources = load_sources(db, workspace_id, hits)
+    retrieved = await asyncio.to_thread(execute, workspace_id, standalone, k, mode, bm25, rerank)
+    sources = load_sources(db, workspace_id, retrieved.chunks)
     messages = rag_answer._answer_messages(standalone, sources)
     return Turn(
         workspace_id=workspace_id,
@@ -133,16 +135,19 @@ async def prepare_turn(
         messages=messages,
         rewrite_usage=rewrite_usage,
         started=started,
+        trace=retrieved.trace,
     )
 
 
 async def complete_ask(db: Session, turn: Turn) -> CompletedAnswer:
     if not turn.sources:
         return _save_insufficient(db, turn)
+    llm_started = time.perf_counter()
     result = await asyncio.to_thread(
         _generate,
         turn.messages,
     )
+    _mark_llm(turn, llm_started)
     answer, citations = rag_answer._finalize(result.text, turn.sources)
     usage = add_usage(turn.rewrite_usage, result.usage)
     return _save(
@@ -167,6 +172,7 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
 
     citation_filter = CitationFilter({source.index for source in turn.sources})
     parts: list[str] = []
+    llm_started = time.perf_counter()
     try:
         token_stream = llm_api.get_llm_client().stream(
             turn.messages,
@@ -188,6 +194,7 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
             yield (SSE_TOKEN, {"text": answer})
         citations = rag_answer._cited_sources(turn.sources, citation_filter.cited)
         usage = add_usage(turn.rewrite_usage, token_stream.usage)
+        _mark_llm(turn, llm_started)
         saved = _save(
             db,
             turn,
@@ -272,6 +279,7 @@ def _save(
         citations=[citation_dict(source) for source in citations],
         latency_ms=latency_ms,
         token_usage=_usage_dict(usage),
+        retrieval_trace=turn.trace.as_dict(),
         created_at=now + _MESSAGE_ORDER_GAP,
     )
     db.add_all([user, assistant])
@@ -290,6 +298,7 @@ def _save(
             "prompt_tokens": None if usage is None else usage.prompt_tokens,
             "completion_tokens": None if usage is None else usage.completion_tokens,
             "citations": len(citations),
+            **turn.trace.as_dict(),
         },
     )
     return CompletedAnswer(
@@ -302,6 +311,7 @@ def _save(
         latency_ms=latency_ms,
         usage=usage,
         model=model,
+        trace=turn.trace,
     )
 
 
@@ -334,4 +344,10 @@ def _done_payload(saved: CompletedAnswer) -> dict[str, object]:
         "latency_ms": saved.latency_ms,
         "usage": _usage_dict(saved.usage),
         "model": saved.model,
+        "retrieval_trace": saved.trace.as_dict(),
     }
+
+
+def _mark_llm(turn: Turn, started: float) -> None:
+    """The answer call only. The follow-up rewrite is not part of llm_ms."""
+    turn.trace = replace(turn.trace, llm_ms=round((time.perf_counter() - started) * 1000))

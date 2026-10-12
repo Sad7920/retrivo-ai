@@ -217,7 +217,7 @@ class Conversation(Base):
 
 
 class Message(Base):
-    """One turn. Citations and token usage are stored only on assistant rows."""
+    """One turn. Citations, token usage, and the retrieval trace are assistant-only."""
 
     __tablename__ = "messages"
 
@@ -235,6 +235,9 @@ class Message(Base):
     )
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     token_usage: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True
+    )
+    retrieval_trace: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(

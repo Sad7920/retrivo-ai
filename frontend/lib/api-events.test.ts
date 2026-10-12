@@ -42,6 +42,29 @@ describe("decodeAskEvent", () => {
     expect(decodeAskEvent("done", data)).toEqual({ event: "done", data });
   });
 
+  it("keeps a retrieval trace on the done event", () => {
+    const retrieval_trace = {
+      embed_ms: 1,
+      vector_ms: 2,
+      bm25_ms: 3,
+      fusion_ms: 4,
+      rerank_ms: 5,
+      llm_ms: 6,
+    };
+    const data = {
+      conversation_id: "c1",
+      message_id: "m1",
+      latency_ms: 12,
+      usage: null,
+      model: null,
+      retrieval_trace,
+    };
+    expect(decodeAskEvent("done", data)).toEqual({ event: "done", data });
+    expect(() => decodeAskEvent("done", { ...data, retrieval_trace: { ...retrieval_trace, rerank_ms: -1 } })).toThrow(
+      TypeError
+    );
+  });
+
   it("rejects a citation that is missing its text", () => {
     expect(() => decodeAskEvent("citations", { citations: [{ index: 1 }] })).toThrow(TypeError);
   });

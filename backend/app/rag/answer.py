@@ -10,6 +10,7 @@ from app.db.models import Conversation, Message, MessageRole
 from app.llm.types import ChatMessage, LLMUsage
 from app.rag.citations import SourceChunk, clean_answer, format_source, strip_markers
 from app.rag.prompts import ANSWER_SYSTEM, INSUFFICIENT_EVIDENCE, REWRITE_SYSTEM
+from app.rag.retrieval.base import RetrievalTrace
 
 _REWRITE_MAX_CHARS = 500
 _HISTORY_SNIPPET_CHARS = 400
@@ -27,6 +28,7 @@ class Turn:
     messages: list[ChatMessage]
     rewrite_usage: LLMUsage | None
     started: float
+    trace: RetrievalTrace
 
 
 @dataclass
@@ -40,6 +42,7 @@ class CompletedAnswer:
     latency_ms: int
     usage: LLMUsage | None
     model: str | None
+    trace: RetrievalTrace
 
 
 def rewrite_question(history: list[Message], question: str) -> tuple[str, LLMUsage | None]:

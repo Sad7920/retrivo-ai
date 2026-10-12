@@ -7,7 +7,7 @@ import time
 import uuid
 from collections.abc import Callable
 
-from app.rag.retrieval.base import RetrievalMode, RetrievedChunk, Retriever
+from app.rag.retrieval.base import RetrievalMode, RetrievalTrace, RetrievedChunk, Retriever
 from app.rag.retrieval.rrf import reciprocal_rank_fusion
 
 logger = logging.getLogger(__name__)
@@ -17,6 +17,7 @@ class HybridRetriever:
     """Run vector (top N1) and BM25 (top N2), then return the fused top hits.
 
     `k` on `retrieve` is how many the caller wants. `final_k` is the cap.
+    `trace` is the stage timings from the last call. Re-ranking is separate.
     """
 
     def __init__(
@@ -39,14 +40,23 @@ class HybridRetriever:
         self._rrf_k = rrf_k
         self._final_k = final_k
         self._workspace_id = workspace_id
+        self.trace = RetrievalTrace()
 
     def retrieve(self, query: str, k: int) -> list[RetrievedChunk]:
         if k < 1 or not query.strip():
+            self.trace = RetrievalTrace()
             return []
-        vector_hits, vector_ms = _timed(lambda: self._vector.retrieve(query, self._n1))
+        vector_hits, vector_call_ms = _timed(lambda: self._vector.retrieve(query, self._n1))
         bm25_hits, bm25_ms = _timed(lambda: self._bm25.retrieve(query, self._n2))
         limit = min(k, self._final_k)
-        results, fuse_ms = _timed(lambda: _fuse(vector_hits, bm25_hits, self._rrf_k, limit))
+        results, fusion_ms = _timed(lambda: _fuse(vector_hits, bm25_hits, self._rrf_k, limit))
+        embed_ms, vector_ms = _split_vector_ms(self._vector, vector_call_ms)
+        self.trace = RetrievalTrace(
+            embed_ms=embed_ms,
+            vector_ms=vector_ms,
+            bm25_ms=bm25_ms,
+            fusion_ms=fusion_ms,
+        )
         logger.info(
             "retrieved chunks",
             extra={
@@ -55,9 +65,10 @@ class HybridRetriever:
                 "vector_candidates": len(vector_hits),
                 "bm25_candidates": len(bm25_hits),
                 "hits": len(results),
+                "embed_ms": embed_ms,
                 "vector_ms": vector_ms,
                 "bm25_ms": bm25_ms,
-                "fuse_ms": fuse_ms,
+                "fusion_ms": fusion_ms,
             },
         )
         return results
@@ -98,6 +109,15 @@ def _fuse(
             )
         )
     return results
+
+
+def _split_vector_ms(vector: Retriever, elapsed_ms: int) -> tuple[int, int]:
+    """Use the retriever's own split when it recorded one. Otherwise the whole call is vector."""
+    embed_ms = getattr(vector, "embed_ms", None)
+    vector_ms = getattr(vector, "vector_ms", None)
+    if isinstance(embed_ms, int) and isinstance(vector_ms, int):
+        return embed_ms, vector_ms
+    return 0, elapsed_ms
 
 
 def _timed(fn: Callable[[], list[RetrievedChunk]]) -> tuple[list[RetrievedChunk], int]:
