@@ -273,3 +273,15 @@ The BM25 index is an in-memory `BM25Okapi` built from a list of chunks, so eval 
 
 **Cost.** The first re-ranked query downloads the cross-encoder. `RETRIEVAL_K` in an existing `.env` no longer changes ask depth; set `FINAL_K`. A passage the fusion never placed in the candidate pool cannot be rescued by the re-ranker.
 
+---
+
+## 2026-10-13 — M2.3: Refuse in cheap layers, then validate citations
+
+**Context.** "I don't have enough evidence" has to be a normal outcome, and the Gemini free tier cannot afford a model call on every question. The previous path only refused when retrieval returned nothing, and it stored the same sentence the model was told to say.
+
+**Decision.** Four checks, in order. The retrieval gate refuses with `no_relevant_evidence` when there are no hits, or when the top re-rank sigmoid is below `REFUSAL_MIN_SCORE` (default 0.15). A hit list that was not re-ranked has no sigmoid, so vector, BM25, and `rerank: false` only refuse when the list is empty. The answer prompt tells the model to output exactly `INSUFFICIENT_EVIDENCE`; that, a trailing period, or a blank completion is `model_declined`. Citation checking then ignores markdown headings, a fixed list of whole-sentence transitions, and fenced code. If the share of remaining sentences without a valid `[n]` is above `CITATION_UNCITED_MAX_SHARE` (default 0), `CITATION_POLICY` is `refuse` (default) or `strip`. Stripping that leaves no cited sentence refuses. `GROUNDING_CHECK_ENABLED` (default false) is a second call that must return `{supported, unsupported_claims}`. Bad JSON or a failed call keeps the answer and is logged. `llm_ms` includes that call and the answer call, not the follow-up rewrite.
+
+Every refusal stores and returns the same sentence: "I don't have enough evidence in the provided documents to answer this." The JSON body also includes up to three `closest_sources`, labeled "related but insufficient". `status` and `refusal_reason` are on the JSON body, the `done` event, and the assistant message. User messages leave both null. After tokens have already been sent, a later refusal or a strip emits `retract` so the client replaces the streamed text. A gate refusal does not: the model was not called, and the refusal sentence is the only token. `scripts/calibrate_threshold.py` scores a JSONL of `{question, answerable}` against a markdown corpus and prints a suggested threshold. When the two score ranges do not overlap, the suggestion is the midpoint of the gap.
+
+**Cost.** A follow-up still spends a rewrite call before the gate can refuse. Closest passages are not stored on the message, so a refreshed refusal card has the sentence and not the passages. Raising `CITATION_UNCITED_MAX_SHARE` allows answered text with some uncited sentences. The default 0.15 is a starting point until the calibration script is run on a real corpus.
+

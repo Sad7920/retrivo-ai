@@ -1,7 +1,7 @@
 """Application settings, read once from the environment at import time."""
 
 from functools import lru_cache
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -80,6 +80,17 @@ class Settings(BaseSettings):
     conversation_history_messages: int = Field(
         default=6, alias="CONVERSATION_HISTORY_MESSAGES", ge=0
     )
+    # Top re-rank sigmoid below this refuses before the answer model is called.
+    # 0.15 is a starting point; scripts/calibrate_threshold.py suggests a value.
+    refusal_min_score: float = Field(default=0.15, alias="REFUSAL_MIN_SCORE", ge=0, le=1)
+    # Share of factual sentences with no valid [n]. Above this, CITATION_POLICY applies.
+    # 0 means any uncited factual sentence fails.
+    citation_uncited_max_share: float = Field(
+        default=0.0, alias="CITATION_UNCITED_MAX_SHARE", ge=0, le=1
+    )
+    citation_policy: Literal["strip", "refuse"] = Field(default="refuse", alias="CITATION_POLICY")
+    # Second model call. Off by default so a free-tier quota is spent on the answer.
+    grounding_check_enabled: bool = Field(default=False, alias="GROUNDING_CHECK_ENABLED")
 
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")

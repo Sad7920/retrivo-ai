@@ -202,6 +202,7 @@ function ThreadMessages({
             activeIndex={activeCitation?.messageKey === message.key ? activeCitation.index : null}
             searching={message.searching}
             failedMessage={message.failedMessage}
+            refused={message.refused}
             onSelect={(index) => onSelect(message.key, index)}
             onRegenerate={
               message.key === lastAssistantKey && !streaming

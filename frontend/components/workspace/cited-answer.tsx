@@ -17,6 +17,7 @@ export function CitedAnswer({
   activeIndex = null,
   searching = false,
   failedMessage = null,
+  refused = false,
   onSelect,
   onRegenerate,
 }: {
@@ -26,10 +27,11 @@ export function CitedAnswer({
   activeIndex?: number | null;
   searching?: boolean;
   failedMessage?: string | null;
+  refused?: boolean;
   onSelect: (index: number) => void;
   onRegenerate?: () => void;
 }) {
-  const showRefusal = !searching && isRefusal(text);
+  const showRefusal = !searching && (refused || isRefusal(text));
 
   return (
     <div>

@@ -20,7 +20,17 @@ from app.llm.types import ChatMessage, LLMError, LLMResult, LLMUsage, add_usage
 from app.rag import answer as rag_answer
 from app.rag.answer import CompletedAnswer, Turn
 from app.rag.citations import CitationFilter, SourceChunk, citation_dict
-from app.rag.prompts import INSUFFICIENT_EVIDENCE
+from app.rag.prompts import REFUSAL_MESSAGE
+from app.rag.refusal import (
+    CLOSEST_LIMIT,
+    AnswerStatus,
+    GroundingVerdict,
+    RefusalReason,
+    ReviewedAnswer,
+    parse_grounding,
+    retrieval_gate_reason,
+    review_generation,
+)
 from app.rag.retrieval.base import (
     DEFAULT_RETRIEVAL_MODE,
     RetrievalMode,
@@ -34,10 +44,14 @@ from app.schemas.ask import (
     SSE_CITATIONS,
     SSE_DONE,
     SSE_ERROR,
+    SSE_RETRACT,
     SSE_RETRIEVAL,
     SSE_TOKEN,
     TokenUsageRead,
 )
+
+_GROUNDING_TEMPERATURE = 0.0
+_GROUNDING_MAX_TOKENS = 256
 
 logger = logging.getLogger(__name__)
 
@@ -141,31 +155,36 @@ async def prepare_turn(
 
 
 async def complete_ask(db: Session, turn: Turn) -> CompletedAnswer:
-    if not turn.sources:
-        return _save_insufficient(db, turn)
+    gate = _gate_reason(turn)
+    if gate is not None:
+        return _save_refusal(db, turn, gate)
     llm_started = time.perf_counter()
-    result = await asyncio.to_thread(
-        _generate,
-        turn.messages,
-    )
+    result = await asyncio.to_thread(_generate, turn.messages)
     _mark_llm(turn, llm_started)
-    answer, citations = rag_answer._finalize(result.text, turn.sources)
-    usage = add_usage(turn.rewrite_usage, result.usage)
+    resolved, grounding_usage = await _resolve(turn, result.text)
     return _save(
         db,
         turn,
-        answer=answer,
-        citations=citations,
-        usage=usage,
+        answer=resolved.answer,
+        citations=_citations(turn, resolved.cited_indexes),
+        usage=add_usage(add_usage(turn.rewrite_usage, result.usage), grounding_usage),
         model=result.model,
+        status=resolved.status,
+        refusal_reason=resolved.refusal_reason,
     )
 
 
 async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[str, object]]]:
-    """SSE payloads: retrieval, token, citations, done. Errors are an `error` event."""
+    """SSE payloads: retrieval, token, retract, citations, done. Errors are an `error` event.
+
+    ``retract`` is sent only after tokens, when a check that runs once generation
+    finishes replaces that text. A retrieval-gate refusal never calls the model,
+    so its message is the only ``token`` and there is no ``retract``.
+    """
     yield (SSE_RETRIEVAL, _retrieval_payload(turn))
-    if not turn.sources:
-        saved = _save_insufficient(db, turn)
+    gate = _gate_reason(turn)
+    if gate is not None:
+        saved = _save_refusal(db, turn, gate)
         yield (SSE_TOKEN, {"text": saved.answer})
         yield (SSE_CITATIONS, {"citations": []})
         yield (SSE_DONE, _done_payload(saved))
@@ -189,20 +208,18 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
         if tail:
             parts.append(tail)
             yield (SSE_TOKEN, {"text": tail})
-        answer = "".join(parts)
-        if not answer.strip():
-            answer = INSUFFICIENT_EVIDENCE
-            yield (SSE_TOKEN, {"text": answer})
-        citations = rag_answer._cited_sources(turn.sources, citation_filter.cited)
-        usage = add_usage(turn.rewrite_usage, token_stream.usage)
+        streamed = "".join(parts)
         _mark_llm(turn, llm_started)
+        resolved, grounding_usage = await _resolve(turn, streamed)
         saved = _save(
             db,
             turn,
-            answer=answer,
-            citations=citations,
-            usage=usage,
+            answer=resolved.answer,
+            citations=_citations(turn, resolved.cited_indexes),
+            usage=add_usage(add_usage(turn.rewrite_usage, token_stream.usage), grounding_usage),
             model=token_stream.model,
+            status=resolved.status,
+            refusal_reason=resolved.refusal_reason,
         )
     except LLMError as exc:
         logger.info(
@@ -226,26 +243,112 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
         yield (SSE_ERROR, {"message": "The model could not complete the answer. Try again."})
         return
 
+    if saved.answer != streamed.strip():
+        yield (
+            SSE_RETRACT,
+            {"text": saved.answer, "refusal_reason": _reason_value(saved.refusal_reason)},
+        )
     yield (SSE_CITATIONS, {"citations": [citation_dict(source) for source in saved.citations]})
     yield (SSE_DONE, _done_payload(saved))
 
 
-def _generate(messages: list[ChatMessage]) -> LLMResult:
+def _generate(
+    messages: list[ChatMessage],
+    *,
+    temperature: float = _ANSWER_TEMPERATURE,
+    max_output_tokens: int = _ANSWER_MAX_TOKENS,
+) -> LLMResult:
     return llm_api.get_llm_client().generate(
         messages,
-        temperature=_ANSWER_TEMPERATURE,
-        max_output_tokens=_ANSWER_MAX_TOKENS,
+        temperature=temperature,
+        max_output_tokens=max_output_tokens,
     )
 
 
-def _save_insufficient(db: Session, turn: Turn) -> CompletedAnswer:
+def _gate_reason(turn: Turn) -> RefusalReason | None:
+    return retrieval_gate_reason(turn.sources, get_settings().refusal_min_score)
+
+
+async def _resolve(turn: Turn, text: str) -> tuple[ReviewedAnswer, LLMUsage | None]:
+    """Sentinel, citations, then the optional grounding call.
+
+    Grounding runs only when the answer would otherwise be kept. A failed call
+    or a JSON parse failure keeps that answer.
+    """
+    settings = get_settings()
+    cleaned, _indexes = rag_answer._finalize(text, turn.sources)
+    reviewed = review_generation(
+        cleaned,
+        {source.index for source in turn.sources},
+        max_share=settings.citation_uncited_max_share,
+        policy=settings.citation_policy,
+    )
+    if reviewed.status is not AnswerStatus.ANSWERED or not settings.grounding_check_enabled:
+        return reviewed, None
+    citations = _citations(turn, reviewed.cited_indexes)
+    verdict, usage = await _ground(turn, reviewed.answer, citations)
+    if verdict is not None and not verdict.supported:
+        logger.info(
+            "grounding check rejected the answer",
+            extra={
+                "workspace_id": str(turn.workspace_id),
+                "unsupported_claims": len(verdict.unsupported_claims),
+            },
+        )
+        return (
+            ReviewedAnswer(
+                answer=REFUSAL_MESSAGE,
+                cited_indexes=[],
+                status=AnswerStatus.REFUSED,
+                refusal_reason=RefusalReason.UNGROUNDED_CLAIMS,
+            ),
+            usage,
+        )
+    return reviewed, usage
+
+
+async def _ground(
+    turn: Turn, answer: str, citations: list[SourceChunk]
+) -> tuple[GroundingVerdict | None, LLMUsage | None]:
+    started = time.perf_counter()
+    try:
+        result = await asyncio.to_thread(
+            _generate,
+            rag_answer.grounding_messages(answer, citations),
+            temperature=_GROUNDING_TEMPERATURE,
+            max_output_tokens=_GROUNDING_MAX_TOKENS,
+        )
+    except LLMError as exc:
+        logger.warning(
+            "grounding check failed open",
+            extra={"workspace_id": str(turn.workspace_id), "error": type(exc).__name__},
+        )
+        return None, None
+    _mark_llm(turn, started)
+    verdict = parse_grounding(result.text)
+    if verdict is None:
+        logger.warning(
+            "grounding check parse failed",
+            extra={"workspace_id": str(turn.workspace_id), "snippet": result.text[:200]},
+        )
+        return None, result.usage
+    return verdict, result.usage
+
+
+def _citations(turn: Turn, indexes: list[int]) -> list[SourceChunk]:
+    return rag_answer._cited_sources(turn.sources, indexes)
+
+
+def _save_refusal(db: Session, turn: Turn, reason: RefusalReason) -> CompletedAnswer:
     return _save(
         db,
         turn,
-        answer=INSUFFICIENT_EVIDENCE,
+        answer=REFUSAL_MESSAGE,
         citations=[],
         usage=turn.rewrite_usage,
         model=None,
+        status=AnswerStatus.REFUSED,
+        refusal_reason=reason,
     )
 
 
@@ -257,6 +360,8 @@ def _save(
     citations: list[SourceChunk],
     usage: LLMUsage | None,
     model: str | None,
+    status: AnswerStatus,
+    refusal_reason: RefusalReason | None,
 ) -> CompletedAnswer:
     latency_ms = int((time.perf_counter() - turn.started) * 1000)
     conversation = turn.conversation
@@ -281,6 +386,8 @@ def _save(
         latency_ms=latency_ms,
         token_usage=_usage_dict(usage),
         retrieval_trace=turn.trace.as_dict(),
+        status=status,
+        refusal_reason=refusal_reason,
         created_at=now + _MESSAGE_ORDER_GAP,
     )
     db.add_all([user, assistant])
@@ -299,9 +406,12 @@ def _save(
             "prompt_tokens": None if usage is None else usage.prompt_tokens,
             "completion_tokens": None if usage is None else usage.completion_tokens,
             "citations": len(citations),
+            "status": status.value,
+            "refusal_reason": _reason_value(refusal_reason),
             **turn.trace.as_dict(),
         },
     )
+    closest = list(turn.sources[:CLOSEST_LIMIT]) if status is AnswerStatus.REFUSED else []
     return CompletedAnswer(
         conversation_id=conversation.id,
         message_id=assistant.id,
@@ -313,6 +423,9 @@ def _save(
         usage=usage,
         model=model,
         trace=turn.trace,
+        status=status,
+        refusal_reason=refusal_reason,
+        closest_sources=closest,
     )
 
 
@@ -346,9 +459,17 @@ def _done_payload(saved: CompletedAnswer) -> dict[str, object]:
         "usage": _usage_dict(saved.usage),
         "model": saved.model,
         "retrieval_trace": saved.trace.as_dict(),
+        "status": saved.status.value,
+        "refusal_reason": _reason_value(saved.refusal_reason),
     }
 
 
+def _reason_value(reason: RefusalReason | None) -> str | None:
+    if reason is None:
+        return None
+    return reason.value
+
+
 def _mark_llm(turn: Turn, started: float) -> None:
-    """The answer call only. The follow-up rewrite is not part of llm_ms."""
-    turn.trace = replace(turn.trace, llm_ms=elapsed_ms(started))
+    """Answer generation plus the optional grounding call. Not the rewrite."""
+    turn.trace = replace(turn.trace, llm_ms=turn.trace.llm_ms + elapsed_ms(started))

@@ -67,6 +67,14 @@ export type Conversation = {
 
 export type MessageRole = "user" | "assistant";
 
+export type AnswerStatus = "answered" | "refused";
+
+export type RefusalReason =
+  | "no_relevant_evidence"
+  | "model_declined"
+  | "citation_violation"
+  | "ungrounded_claims";
+
 export type TokenUsage = {
   prompt_tokens: number | null;
   completion_tokens: number | null;
@@ -86,6 +94,8 @@ export type ChatMessage = {
   conversation_id: string;
   role: MessageRole;
   content: string;
+  status: AnswerStatus | null;
+  refusal_reason: RefusalReason | null;
   citations: Citation[] | null;
   latency_ms: number | null;
   token_usage: TokenUsage | null;
@@ -103,6 +113,7 @@ export type AskStreamEvent =
   | { event: "retrieval"; data: RetrievalEvent }
   | { event: "token"; data: { text: string } }
   | { event: "citations"; data: { citations: Citation[] } }
+  | { event: "retract"; data: { text: string; refusal_reason: RefusalReason | null } }
   | {
       event: "done";
       data: {
@@ -112,6 +123,8 @@ export type AskStreamEvent =
         usage: TokenUsage | null;
         model: string | null;
         retrieval_trace?: RetrievalTrace;
+        status: AnswerStatus;
+        refusal_reason: RefusalReason | null;
       };
     }
   | { event: "error"; data: { message: string } };
@@ -276,7 +289,7 @@ function parseFrame(part: string): SseFrame | null {
   return { event, data: data.join("\n") };
 }
 
-const ASK_EVENTS = ["retrieval", "token", "citations", "done", "error"] as const;
+const ASK_EVENTS = ["retrieval", "token", "retract", "citations", "done", "error"] as const;
 export type AskEventName = (typeof ASK_EVENTS)[number];
 const ASK_EVENT_SET = new Set<string>(ASK_EVENTS);
 
@@ -321,8 +334,7 @@ function emitAskEvent(frame: SseFrame, onEvent: (event: AskStreamEvent) => void)
 
 /**
  * Known event names become the discriminated union. Unknown names are dropped
- * by the caller. `retrieval`, `citations`, and `done` keep the parsed object;
- * `retract` (M2.3) and `debug` (M2.5) can be added as another switch arm.
+ * by the caller. `debug` (M2.5) can be added as another switch arm.
  */
 export function decodeAskEvent(event: AskEventName, data: unknown): AskStreamEvent {
   if (!isRecord(data)) throw new TypeError(`Malformed ${event} event`);
@@ -330,6 +342,9 @@ export function decodeAskEvent(event: AskEventName, data: unknown): AskStreamEve
     case "token":
       if (typeof data.text !== "string") throw new TypeError("Malformed token event");
       return { event, data: { text: data.text } };
+    case "retract":
+      if (typeof data.text !== "string") throw new TypeError("Malformed retract event");
+      return { event, data: { text: data.text, refusal_reason: asRefusalReason(data.refusal_reason) } };
     case "error":
       if (typeof data.message !== "string") throw new TypeError("Malformed error event");
       return { event, data: { message: data.message } };
@@ -371,11 +386,33 @@ function asDone(data: Record<string, unknown>): DoneData {
     latency_ms: data.latency_ms,
     usage: asUsage(data.usage),
     model: data.model,
+    status: asStatus(data.status),
+    refusal_reason: asRefusalReason(data.refusal_reason),
   };
   if (data.retrieval_trace !== undefined) {
     done.retrieval_trace = asTrace(data.retrieval_trace);
   }
   return done;
+}
+
+const REFUSAL_REASONS = [
+  "no_relevant_evidence",
+  "model_declined",
+  "citation_violation",
+  "ungrounded_claims",
+] as const;
+
+function asStatus(value: unknown): AnswerStatus {
+  if (value === "answered" || value === "refused") return value;
+  throw new TypeError("Malformed answer status");
+}
+
+function asRefusalReason(value: unknown): RefusalReason | null {
+  if (value === null) return null;
+  if (typeof value === "string" && (REFUSAL_REASONS as readonly string[]).includes(value)) {
+    return value as RefusalReason;
+  }
+  throw new TypeError("Malformed refusal reason");
 }
 
 function asTrace(value: unknown): RetrievalTrace {

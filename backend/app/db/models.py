@@ -29,6 +29,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
 
+from app.rag.refusal import AnswerStatus, RefusalReason
+
 
 class Base(DeclarativeBase):
     pass
@@ -239,6 +241,15 @@ class Message(Base):
     )
     retrieval_trace: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql"), nullable=True
+    )
+    # Assistant rows only. User rows leave both null.
+    status: Mapped[AnswerStatus | None] = mapped_column(
+        Enum(AnswerStatus, native_enum=False, values_callable=_enum_values, length=16),
+        nullable=True,
+    )
+    refusal_reason: Mapped[RefusalReason | None] = mapped_column(
+        Enum(RefusalReason, native_enum=False, values_callable=_enum_values, length=32),
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

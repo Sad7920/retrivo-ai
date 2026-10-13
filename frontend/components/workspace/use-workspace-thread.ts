@@ -14,6 +14,7 @@ import {
   type WorkspaceDocument,
 } from "@/lib/api";
 import { reduceAskEvent } from "@/lib/ask-reducer";
+import { isRefusal } from "@/lib/source-format";
 import { useApi } from "@/lib/use-api";
 
 export type UiMessage = {
@@ -24,6 +25,7 @@ export type UiMessage = {
   closest: RetrievedSource[];
   searching: boolean;
   failedMessage: string | null;
+  refused: boolean;
 };
 
 export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
@@ -178,7 +180,7 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
             apply(assistantKey, event);
             return;
           }
-          if (event.event === "token" || event.event === "citations") {
+          if (event.event === "token" || event.event === "citations" || event.event === "retract") {
             apply(assistantKey, event);
             return;
           }
@@ -188,6 +190,7 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
             return;
           }
           if (event.event === "done") {
+            apply(assistantKey, event);
             const id = event.data.conversation_id;
             loadedFor.current = id;
             void refreshConversations();
@@ -280,6 +283,7 @@ function emptyMessage(key: string, role: UiMessage["role"], content: string): Ui
     closest: [],
     searching: false,
     failedMessage: null,
+    refused: false,
   };
 }
 
@@ -292,5 +296,6 @@ function toUi(message: ChatMessage): UiMessage {
     closest: [],
     searching: false,
     failedMessage: null,
+    refused: message.status === "refused" || isRefusal(message.content),
   };
 }

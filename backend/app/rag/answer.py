@@ -9,7 +9,8 @@ from app import llm as llm_api
 from app.db.models import Conversation, Message, MessageRole
 from app.llm.types import ChatMessage, LLMUsage
 from app.rag.citations import SourceChunk, clean_answer, format_source, strip_markers
-from app.rag.prompts import ANSWER_SYSTEM, INSUFFICIENT_EVIDENCE, REWRITE_SYSTEM
+from app.rag.prompts import ANSWER_SYSTEM, GROUNDING_SYSTEM, REWRITE_SYSTEM
+from app.rag.refusal import AnswerStatus, RefusalReason
 from app.rag.retrieval.base import RetrievalTrace
 
 _REWRITE_MAX_CHARS = 500
@@ -43,6 +44,9 @@ class CompletedAnswer:
     usage: LLMUsage | None
     model: str | None
     trace: RetrievalTrace
+    status: AnswerStatus
+    refusal_reason: RefusalReason | None
+    closest_sources: list[SourceChunk]
 
 
 def rewrite_question(history: list[Message], question: str) -> tuple[str, LLMUsage | None]:
@@ -78,6 +82,15 @@ def _answer_messages(question: str, sources: list[SourceChunk]) -> list[ChatMess
     ]
 
 
+def grounding_messages(answer: str, citations: list[SourceChunk]) -> list[ChatMessage]:
+    """The optional second call. Only the chunks the answer actually cited."""
+    context = "\n\n".join(format_source(source) for source in citations)
+    return [
+        ChatMessage(role="system", content=GROUNDING_SYSTEM),
+        ChatMessage(role="user", content=f"Answer:\n{answer}\n\nSources:\n{context}\n"),
+    ]
+
+
 def _finalize(text: str, sources: list[SourceChunk]) -> tuple[str, list[SourceChunk]]:
     cleaned, indexes = _clean(text, {source.index for source in sources})
     return cleaned, _cited_sources(sources, indexes)
@@ -90,10 +103,7 @@ def _cited_sources(sources: list[SourceChunk], indexes: list[int]) -> list[Sourc
 
 def _clean(text: str, valid: set[int]) -> tuple[str, list[int]]:
     cleaned, cited = clean_answer(text, valid)
-    cleaned = cleaned.strip()
-    if not cleaned:
-        return INSUFFICIENT_EVIDENCE, []
-    return cleaned, cited
+    return cleaned.strip(), cited
 
 
 def _transcript(history: list[Message], question: str) -> str:

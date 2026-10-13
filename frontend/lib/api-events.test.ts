@@ -38,6 +38,8 @@ describe("decodeAskEvent", () => {
       latency_ms: 12,
       usage: { prompt_tokens: 3, completion_tokens: null },
       model: "gemini-3.8-flash",
+      status: "answered",
+      refusal_reason: null,
     };
     expect(decodeAskEvent("done", data)).toEqual({ event: "done", data });
   });
@@ -58,11 +60,22 @@ describe("decodeAskEvent", () => {
       usage: null,
       model: null,
       retrieval_trace,
+      status: "refused",
+      refusal_reason: "no_relevant_evidence",
     };
     expect(decodeAskEvent("done", data)).toEqual({ event: "done", data });
     expect(() => decodeAskEvent("done", { ...data, retrieval_trace: { ...retrieval_trace, rerank_ms: -1 } })).toThrow(
       TypeError
     );
+  });
+
+  it("accepts a retract that replaces streamed text", () => {
+    const data = {
+      text: "I don't have enough evidence in the provided documents to answer this.",
+      refusal_reason: "model_declined",
+    };
+    expect(decodeAskEvent("retract", data)).toEqual({ event: "retract", data });
+    expect(() => decodeAskEvent("retract", { text: "x", refusal_reason: "nope" })).toThrow(TypeError);
   });
 
   it("rejects a citation that is missing its text", () => {

@@ -18,18 +18,22 @@ from app.core.config import get_settings
 from app.db.models import Conversation
 from app.rag.answer import CompletedAnswer, new_conversation
 from app.rag.citations import SourceChunk, citation_dict
+from app.rag.refusal import CLOSEST_LABEL
 from app.schemas.ask import (
     SSE_CITATIONS,
     SSE_DONE,
     SSE_ERROR,
+    SSE_RETRACT,
     SSE_RETRIEVAL,
     SSE_TOKEN,
     AskRequest,
     AskResponse,
     CitationRead,
     CitationsEvent,
+    ClosestSourceRead,
     DoneEvent,
     ErrorEvent,
+    RetractEvent,
     RetrievalEvent,
     RetrievalTraceRead,
     RetrievedSourceRead,
@@ -47,6 +51,7 @@ _SSE_HEADERS = {
 _SSE_MODELS: dict[str, type[BaseModel]] = {
     SSE_RETRIEVAL: RetrievalEvent,
     SSE_TOKEN: TokenEvent,
+    SSE_RETRACT: RetractEvent,
     SSE_CITATIONS: CitationsEvent,
     SSE_DONE: DoneEvent,
     SSE_ERROR: ErrorEvent,
@@ -64,7 +69,9 @@ async def ask_workspace(
     """Answer from the workspace's chunks.
 
     JSON is the default. `Accept: text/event-stream` or `?stream=true` switches
-    to server-sent events: retrieval, token, citations, done, and error.
+    to server-sent events: retrieval, token, retract, citations, done, and error.
+    `retract` replaces tokens already sent when a check after generation changes
+    the answer.
     """
     conversation = _conversation(db, workspace.id, payload.conversation_id, payload.question)
     k = payload.k if payload.k is not None else get_settings().final_k
@@ -132,8 +139,11 @@ def _response(completed: CompletedAnswer) -> AskResponse:
         conversation_id=completed.conversation_id,
         message_id=completed.message_id,
         answer=completed.answer,
+        status=completed.status,
+        refusal_reason=completed.refusal_reason,
         citations=[_citation(source) for source in completed.citations],
         sources=[_source(source) for source in completed.sources],
+        closest_sources=[_closest(source) for source in completed.closest_sources],
         latency_ms=completed.latency_ms,
         usage=usage,
         model=completed.model,
@@ -149,3 +159,10 @@ def _source(source: SourceChunk) -> RetrievedSourceRead:
     payload = citation_dict(source)
     payload["score"] = source.score
     return RetrievedSourceRead.model_validate(payload)
+
+
+def _closest(source: SourceChunk) -> ClosestSourceRead:
+    payload = citation_dict(source)
+    payload["score"] = source.score
+    payload["label"] = CLOSEST_LABEL
+    return ClosestSourceRead.model_validate(payload)

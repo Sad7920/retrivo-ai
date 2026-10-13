@@ -30,6 +30,8 @@ class FakeLLMClient:
         self.fail: Exception | None = None
         self.calls: list[list[ChatMessage]] = []
         self.model = "fake-gemini"
+        # JSON returned when the grounding prompt is used. None means supported.
+        self.grounding: str | None = None
 
     def generate(self, messages: list[ChatMessage], **params: object) -> LLMResult:
         self.calls.append(list(messages))
@@ -53,6 +55,10 @@ class FakeLLMClient:
             if "Question:" in user:
                 return user.rsplit("Question:", 1)[-1].strip()
             return user.strip()
+        if "unsupported_claims" in system:
+            if self.grounding is None:
+                return '{"supported": true, "unsupported_claims": []}'
+            return self.grounding
         return self.answer
 
 

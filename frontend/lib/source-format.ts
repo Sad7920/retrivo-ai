@@ -1,10 +1,17 @@
 import type { Citation, WorkspaceDocument } from "./api";
 
 /** The sentence the API stores when retrieval or the model cannot answer. */
-export const INSUFFICIENT_EVIDENCE = "I do not have enough evidence to answer that.";
+export const INSUFFICIENT_EVIDENCE =
+  "I don't have enough evidence in the provided documents to answer this.";
+
+const REFUSAL_TEXTS = new Set([
+  INSUFFICIENT_EVIDENCE,
+  // Threads stored before the fixed message changed.
+  "I do not have enough evidence to answer that.",
+]);
 
 export function isRefusal(text: string): boolean {
-  return text.trim() === INSUFFICIENT_EVIDENCE;
+  return REFUSAL_TEXTS.has(text.trim());
 }
 
 export function formatCitationMeta(citation: Citation): string {

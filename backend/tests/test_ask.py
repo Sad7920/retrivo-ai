@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Chunk
 from app.llm.types import RATE_LIMIT_MESSAGE, LLMRateLimitError
-from app.rag.prompts import INSUFFICIENT_EVIDENCE
+from app.rag.prompts import REFUSAL_MESSAGE
 from app.rag.retrieval.base import RetrievalMode, RetrievalResult, Retriever
 from app.rag.retrieval.service import execute as execute_retrieval
 from tests.conftest import FIXTURES_DIR, AsUser
@@ -65,7 +65,7 @@ def test_cited_answer_maps_to_the_chunk_and_drops_invalid_markers(
 ) -> None:
     client, workspace_id = _workspace(as_user)
     _upload_markdown(client, workspace_id)
-    llm.answer = "The rebate is 2400 dollars [1]. Also [2]. Not in the sources [9]."
+    llm.answer = "The rebate is 2400 dollars [1]. Also covered [2][9]."
 
     response = client.post(
         f"/workspaces/{workspace_id}/ask",
@@ -79,6 +79,9 @@ def test_cited_answer_maps_to_the_chunk_and_drops_invalid_markers(
     assert [item["index"] for item in body["citations"]] == [1, 2]
     assert body["model"] == "fake-gemini"
     assert body["usage"] == {"prompt_tokens": 10, "completion_tokens": 5}
+    assert body["status"] == "answered"
+    assert body["refusal_reason"] is None
+    assert body["closest_sources"] == []
 
     prompt = next(message.content for message in llm.calls[-1] if message.role == "user")
     db.rollback()
@@ -126,7 +129,7 @@ def test_pdf_citation_includes_the_page(as_user: AsUser, llm: FakeLLMClient) -> 
 def test_k_limits_the_numbered_sources(as_user: AsUser, llm: FakeLLMClient) -> None:
     client, workspace_id = _workspace(as_user, name="Narrow")
     _upload_markdown(client, workspace_id)
-    llm.answer = "Only [1]. Extra [2]."
+    llm.answer = "Only the first source [1][2]."
     response = client.post(
         f"/workspaces/{workspace_id}/ask",
         json={"question": "What is the solar rebate?", "k": 1},
@@ -149,9 +152,12 @@ def test_empty_workspace_refuses_without_calling_the_model(
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["answer"] == INSUFFICIENT_EVIDENCE
+    assert body["answer"] == REFUSAL_MESSAGE
+    assert body["status"] == "refused"
+    assert body["refusal_reason"] == "no_relevant_evidence"
     assert body["citations"] == []
     assert body["sources"] == []
+    assert body["closest_sources"] == []
     assert body["model"] is None
     assert llm.calls == []
 
@@ -159,7 +165,7 @@ def test_empty_workspace_refuses_without_calling_the_model(
 def test_sse_event_order_and_cleaned_tokens(as_user: AsUser, llm: FakeLLMClient) -> None:
     client, workspace_id = _workspace(as_user, name="Stream")
     _upload_markdown(client, workspace_id)
-    llm.answer = "The rebate is 2400 dollars [1]. Bogus [9]."
+    llm.answer = "The rebate is 2400 dollars [1][9]."
     status, raw, headers = _stream(
         client,
         workspace_id,
@@ -175,6 +181,7 @@ def test_sse_event_order_and_cleaned_tokens(as_user: AsUser, llm: FakeLLMClient)
     names = [name for name, _payload in events]
     assert names[0] == "retrieval"
     assert "token" in names
+    assert "retract" not in names
     last_token = max(index for index, name in enumerate(names) if name == "token")
     assert names.index("citations") > last_token
     assert names[-1] == "done"
@@ -189,6 +196,8 @@ def test_sse_event_order_and_cleaned_tokens(as_user: AsUser, llm: FakeLLMClient)
     assert citations[0]["document_name"] == "energy.md"
     done = events[-1][1]
     assert done["usage"] == {"prompt_tokens": 10, "completion_tokens": 5}
+    assert done["status"] == "answered"
+    assert done["refusal_reason"] is None
     assert isinstance(done["latency_ms"], int)
     retrieval = events[0][1]
     assert retrieval["chunks"]
@@ -266,6 +275,10 @@ def test_persistence_follow_up_rewrite_and_delete(
     assert [row["role"] for row in rows] == ["user", "assistant", "user", "assistant"]
     assert rows[0]["content"] == "What is the solar rebate?"
     assert rows[0]["citations"] is None
+    assert rows[0]["status"] is None
+    assert rows[0]["refusal_reason"] is None
+    assert rows[1]["status"] == "answered"
+    assert rows[1]["refusal_reason"] is None
     assert rows[1]["citations"][0]["chunk_id"]
     assert rows[1]["latency_ms"] >= 0
     assert rows[2]["content"] == "When does it apply?"

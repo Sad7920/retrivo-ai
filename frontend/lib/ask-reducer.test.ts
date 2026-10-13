@@ -26,6 +26,7 @@ const empty: AssistantTurn = {
   closest: [],
   searching: false,
   failedMessage: null,
+  refused: false,
 };
 
 describe("reduceAskEvent", () => {
@@ -62,7 +63,7 @@ describe("reduceAskEvent", () => {
     expect(next.failedMessage).toBe("The model failed.");
   });
 
-  it("leaves the turn untouched when the stream is done", () => {
+  it("leaves an answered turn untouched when the stream is done", () => {
     const turn = { ...empty, content: "Done." };
     const event = {
       event: "done" as const,
@@ -72,8 +73,25 @@ describe("reduceAskEvent", () => {
         latency_ms: 12,
         usage: null,
         model: null,
+        status: "answered" as const,
+        refusal_reason: null,
       },
     };
     expect(reduceAskEvent(turn, event)).toBe(turn);
+  });
+
+  it("replaces streamed text when the server retracts a refusal", () => {
+    const streamed = { ...empty, content: "Canberra is the capital.", closest: [chunk] };
+    const next = reduceAskEvent(streamed, {
+      event: "retract",
+      data: {
+        text: "I don't have enough evidence in the provided documents to answer this.",
+        refusal_reason: "citation_violation",
+      },
+    });
+    expect(next.content).toBe("I don't have enough evidence in the provided documents to answer this.");
+    expect(next.refused).toBe(true);
+    expect(next.citations).toEqual([]);
+    expect(next.closest).toEqual([chunk]);
   });
 });

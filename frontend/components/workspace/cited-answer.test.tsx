@@ -51,6 +51,12 @@ describe("CitedAnswer", () => {
     expect(screen.getByRole("button", { name: "Citation 2" })).toBeVisible();
   });
 
+  it("shows the refusal card for the fixed insufficient-evidence message", () => {
+    renderAnswer("I don't have enough evidence in the provided documents to answer this.");
+    expect(screen.getByRole("heading", { name: "Not enough evidence to answer" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Citation 1" })).not.toBeInTheDocument();
+  });
+
   it("renders emphasis and lists instead of raw markdown", () => {
     renderAnswer("Open-sourced [1][2].\n\n* **Architecture:** grounded in the repo [1].");
     expect(screen.getByText("Architecture:").closest("strong")).not.toBeNull();

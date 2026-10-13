@@ -231,6 +231,39 @@ is generated only from the retrieved chunks. Each citation includes the chunk
 text and its page or heading. A `[n]` marker that was not in the retrieved set
 is removed before the answer is stored or streamed.
 
+A question is refused before the answer model is called when retrieval returns
+nothing, or when the top re-rank score (a sigmoid from 0 to 1) is below
+`REFUSAL_MIN_SCORE` (default 0.15). Vector-only, BM25-only, and `"rerank": false`
+have no sigmoid, so only an empty result list refuses at that gate. The model
+is told to reply with the sentinel `INSUFFICIENT_EVIDENCE` when the sources do
+not support an answer; that is stored as a refusal with reason `model_declined`.
+After generation, every factual sentence must contain a `[n]` for a retrieved
+chunk. Markdown headings, a short list of transition lines, and fenced code are
+ignored. If the share of uncited factual sentences is above
+`CITATION_UNCITED_MAX_SHARE` (default 0, so any uncited factual sentence fails),
+`CITATION_POLICY` is `refuse` (the default) or `strip`. `GROUNDING_CHECK_ENABLED`
+(default false) adds a second model call that must return
+`{"supported": true, "unsupported_claims": []}`. A parse failure or a failed
+call keeps the cited answer and is logged.
+
+The JSON body, the `done` event, and the assistant message include `status`
+(`answered` or `refused`) and `refusal_reason` (`no_relevant_evidence`,
+`model_declined`, `citation_violation`, `ungrounded_claims`, or null). A
+refusal's `answer` is always "I don't have enough evidence in the provided
+documents to answer this." `closest_sources` lists up to three retrieved chunks,
+each labeled "related but insufficient".
+
+Suggest a threshold from a JSONL file of `{"question": "...", "answerable": true}`:
+
+```bash
+cd backend
+uv run python scripts/calibrate_threshold.py questions.jsonl --corpus handbook.md
+```
+
+The first run downloads the embedding model and the cross-encoder. The script
+prints score distributions for answerable and unanswerable questions and a
+suggested `REFUSAL_MIN_SCORE`.
+
 JSON ask:
 
 ```bash
@@ -249,11 +282,16 @@ curl -N -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/ask?stream=true" 
   -d '{"question":"What is the solar rebate?"}'
 ```
 
-Events are `retrieval`, `token`, `citations`, `done`, and `error`. A rate limit
-that survives the retries is HTTP 429 with
-`{"detail":"The model is rate limited, try again shortly."}`, or an `error`
-event with that sentence if the stream has already started. It is not a stack
-trace.
+Events are `retrieval`, `token`, `retract`, `citations`, `done`, and `error`.
+`retract` is sent after the tokens when a check that runs after generation
+replaces what was streamed. The client discards the tokens and shows
+`retract.text` instead. That happens for the sentinel, a citation refusal, an
+ungrounded refusal, and when `strip` drops uncited sentences. A retrieval-gate
+refusal does not emit `retract`: the refusal message is the only token, because
+the model was not called. A rate limit that survives the retries is HTTP 429
+with `{"detail":"The model is rate limited, try again shortly."}`, or an
+`error` event with that sentence if the stream has already started. It is not
+a stack trace.
 
 To try URL ingest against a real docs page (needs a Clerk session token):
 

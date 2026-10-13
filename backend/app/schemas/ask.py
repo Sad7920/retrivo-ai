@@ -2,11 +2,12 @@
 
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.config import RETRIEVAL_MAX_K
-from app.db.models import MessageRole, SourceType
+from app.db.models import AnswerStatus, MessageRole, RefusalReason, SourceType
 from app.rag.retrieval.base import DEFAULT_RETRIEVAL_MODE, RetrievalMode
 
 # HTTP contract, not an environment setting. k shares the retrieval cap.
@@ -16,6 +17,7 @@ ASK_MAX_K = RETRIEVAL_MAX_K
 # Server-sent event names. Payloads are the models below.
 SSE_RETRIEVAL = "retrieval"
 SSE_TOKEN = "token"
+SSE_RETRACT = "retract"
 SSE_CITATIONS = "citations"
 SSE_DONE = "done"
 SSE_ERROR = "error"
@@ -64,6 +66,12 @@ class RetrievedSourceRead(CitationRead):
     score: float
 
 
+class ClosestSourceRead(RetrievedSourceRead):
+    """A retrieved chunk returned with a refusal. It did not support the answer."""
+
+    label: Literal["related but insufficient"] = "related but insufficient"
+
+
 class TokenUsageRead(BaseModel):
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
@@ -82,8 +90,11 @@ class AskResponse(BaseModel):
     conversation_id: uuid.UUID
     message_id: uuid.UUID
     answer: str
+    status: AnswerStatus
+    refusal_reason: RefusalReason | None = None
     citations: list[CitationRead]
     sources: list[RetrievedSourceRead]
+    closest_sources: list[ClosestSourceRead] = Field(default_factory=list)
     latency_ms: int
     usage: TokenUsageRead | None
     model: str | None
@@ -106,6 +117,8 @@ class MessageRead(BaseModel):
     conversation_id: uuid.UUID
     role: MessageRole
     content: str
+    status: AnswerStatus | None = None
+    refusal_reason: RefusalReason | None = None
     citations: list[CitationRead] | None
     latency_ms: int | None
     token_usage: TokenUsageRead | None
@@ -115,6 +128,13 @@ class MessageRead(BaseModel):
 
 class TokenEvent(BaseModel):
     text: str
+
+
+class RetractEvent(BaseModel):
+    """Replace the tokens already streamed. Post-generation checks emit this."""
+
+    text: str
+    refusal_reason: RefusalReason | None = None
 
 
 class CitationsEvent(BaseModel):
@@ -134,6 +154,8 @@ class DoneEvent(BaseModel):
     usage: TokenUsageRead | None
     model: str | None
     retrieval_trace: RetrievalTraceRead
+    status: AnswerStatus
+    refusal_reason: RefusalReason | None = None
 
 
 class ErrorEvent(BaseModel):
