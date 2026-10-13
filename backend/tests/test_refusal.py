@@ -14,6 +14,7 @@ from app.db.models import Chunk
 from app.rag.prompts import REFUSAL_MESSAGE, SENTINEL
 from app.rag.refusal import (
     AnswerStatus,
+    CitationPolicy,
     RefusalReason,
     ThresholdSample,
     assess_citations,
@@ -113,49 +114,56 @@ def test_retrieval_gate_compares_the_top_sigmoid() -> None:
 
 def test_sentinel_and_citation_rules() -> None:
     valid = {1}
-    assert review_generation(SENTINEL, valid, max_share=0, policy="refuse").refusal_reason is (
-        RefusalReason.MODEL_DECLINED
-    )
-    assert review_generation(
-        f"{SENTINEL}.", valid, max_share=0, policy="refuse"
-    ).refusal_reason is RefusalReason.MODEL_DECLINED
+    sentinel = review_generation(SENTINEL, valid, max_share=0, policy=CitationPolicy.REFUSE)
+    assert sentinel.refusal_reason is RefusalReason.MODEL_DECLINED
     assert (
-        review_generation("  ", valid, max_share=0, policy="refuse").refusal_reason
+        review_generation(
+            f"{SENTINEL}.", valid, max_share=0, policy=CitationPolicy.REFUSE
+        ).refusal_reason
+        is RefusalReason.MODEL_DECLINED
+    )
+    assert (
+        review_generation("  ", valid, max_share=0, policy=CitationPolicy.REFUSE).refusal_reason
         is RefusalReason.MODEL_DECLINED
     )
     longer = review_generation(
         f"The rebate is 2400 dollars [1]. Not {SENTINEL}.",
         valid,
         max_share=0,
-        policy="refuse",
+        policy=CitationPolicy.REFUSE,
     )
     assert longer.status is AnswerStatus.REFUSED
     assert longer.refusal_reason is RefusalReason.CITATION_VIOLATION
 
     cited = "# Rebate\n\nIn summary.\n\nThe rebate is 2400 dollars [1]."
-    assert review_generation(cited, valid, max_share=0, policy="refuse").status is (
+    assert review_generation(cited, valid, max_share=0, policy=CitationPolicy.REFUSE).status is (
         AnswerStatus.ANSWERED
     )
     coded = "```\nCanberra is the capital.\n```\n\nThe rebate is 2400 dollars [1]."
-    assert review_generation(coded, valid, max_share=0, policy="refuse").status is (
+    assert review_generation(coded, valid, max_share=0, policy=CitationPolicy.REFUSE).status is (
         AnswerStatus.ANSWERED
     )
     code_only = review_generation(
-        "```\nCanberra is the capital.\n```", valid, max_share=0, policy="refuse"
+        "```\nCanberra is the capital.\n```", valid, max_share=0, policy=CitationPolicy.REFUSE
     )
     assert code_only.refusal_reason is RefusalReason.CITATION_VIOLATION
 
     mixed = "The rebate is 2400 dollars [1]. Canberra is the capital."
-    refused = review_generation(mixed, valid, max_share=0, policy="refuse")
+    refused = review_generation(mixed, valid, max_share=0, policy=CitationPolicy.REFUSE)
     assert refused.refusal_reason is RefusalReason.CITATION_VIOLATION
     assert refused.answer == REFUSAL_MESSAGE
-    stripped = review_generation(mixed, valid, max_share=0, policy="strip")
+    stripped = review_generation(mixed, valid, max_share=0, policy=CitationPolicy.STRIP)
     assert stripped.status is AnswerStatus.ANSWERED
     assert "Canberra" not in stripped.answer
     assert stripped.cited_indexes == [1]
-    allowed = review_generation(mixed, valid, max_share=0.5, policy="refuse")
+    allowed = review_generation(mixed, valid, max_share=0.5, policy=CitationPolicy.REFUSE)
     assert allowed.status is AnswerStatus.ANSWERED
     assert "Canberra" in allowed.answer
+    emptied = review_generation(
+        "Canberra is the capital.", valid, max_share=0, policy=CitationPolicy.STRIP
+    )
+    assert emptied.status is AnswerStatus.REFUSED
+    assert emptied.answer == REFUSAL_MESSAGE
 
     review = assess_citations(mixed, valid, max_share=0)
     assert review.factual_count == 2
@@ -212,6 +220,7 @@ def test_out_of_domain_question_refuses_without_calling_the_model(
     assert len(body["closest_sources"]) == 3
     assert {item["label"] for item in body["closest_sources"]} == {"related but insufficient"}
     assert llm.calls == []
+    assert body["retrieval_trace"]["llm_ms"] == 0
 
 
 def test_model_sentinel_is_a_refusal(as_user: AsUser, llm: FakeLLMClient) -> None:
@@ -327,6 +336,7 @@ def test_retract_replaces_streamed_text_when_validation_fails(
     last_token = max(index for index, name in enumerate(names) if name == "token")
     retract_at = names.index("retract")
     assert names[0] == "retrieval"
+    assert names.count("retract") == 1
     assert retract_at > last_token
     assert names.index("citations") > retract_at
     assert names[-1] == "done"
@@ -380,4 +390,5 @@ def test_gate_refusal_streams_the_message_without_retract_or_the_model(
     assert streamed == REFUSAL_MESSAGE
     assert events[-1][1]["status"] == "refused"
     assert events[-1][1]["refusal_reason"] == "no_relevant_evidence"
+    assert events[-1][1]["retrieval_trace"]["llm_ms"] == 0
     assert llm.calls == []

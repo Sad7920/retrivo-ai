@@ -159,6 +159,7 @@ def test_empty_workspace_refuses_without_calling_the_model(
     assert body["sources"] == []
     assert body["closest_sources"] == []
     assert body["model"] is None
+    assert body["retrieval_trace"]["llm_ms"] == 0
     assert llm.calls == []
 
 

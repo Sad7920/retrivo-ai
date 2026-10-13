@@ -35,9 +35,7 @@ def test_script_prints_a_suggested_threshold(
         encoding="utf-8",
     )
 
-    def _scores(
-        rows: list[tuple[str, bool]], paths: list[Path]
-    ) -> list[ThresholdSample]:
+    def _scores(rows: list[tuple[str, bool]], paths: list[Path]) -> list[ThresholdSample]:
         assert paths == [corpus]
         return [
             ThresholdSample(question, answerable, 0.9 if answerable else 0.1)

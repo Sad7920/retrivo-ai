@@ -17,7 +17,7 @@ from app.api.deps import DbSession, OwnedWorkspace
 from app.core.config import get_settings
 from app.db.models import Conversation
 from app.rag.answer import CompletedAnswer, new_conversation
-from app.rag.citations import SourceChunk, citation_dict
+from app.rag.citations import SourceChunk
 from app.rag.refusal import CLOSEST_LABEL
 from app.schemas.ask import (
     SSE_CITATIONS,
@@ -152,17 +152,32 @@ def _response(completed: CompletedAnswer) -> AskResponse:
 
 
 def _citation(source: SourceChunk) -> CitationRead:
-    return CitationRead.model_validate(citation_dict(source))
+    return CitationRead(
+        index=source.index,
+        chunk_id=source.chunk_id,
+        document_id=source.document_id,
+        document_name=source.document_name,
+        source_type=source.source_type,
+        page_start=source.page_start,
+        page_end=source.page_end,
+        heading_path=list(source.heading_path),
+        paragraph_start=source.paragraph_start,
+        paragraph_end=source.paragraph_end,
+        text=source.text,
+        source_uri=source.source_uri,
+        vector_score=source.vector_score,
+        vector_rank=source.vector_rank,
+        bm25_score=source.bm25_score,
+        bm25_rank=source.bm25_rank,
+        fused_score=source.fused_score,
+        rerank_score=source.rerank_score,
+        rerank_rank=source.rerank_rank,
+    )
 
 
 def _source(source: SourceChunk) -> RetrievedSourceRead:
-    payload = citation_dict(source)
-    payload["score"] = source.score
-    return RetrievedSourceRead.model_validate(payload)
+    return RetrievedSourceRead(**_citation(source).model_dump(), score=source.score)
 
 
 def _closest(source: SourceChunk) -> ClosestSourceRead:
-    payload = citation_dict(source)
-    payload["score"] = source.score
-    payload["label"] = CLOSEST_LABEL
-    return ClosestSourceRead.model_validate(payload)
+    return ClosestSourceRead(**_source(source).model_dump(), label=CLOSEST_LABEL)

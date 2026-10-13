@@ -13,7 +13,9 @@ import re
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.rag.prompts import REFUSAL_MESSAGE, SENTINEL
 
@@ -52,7 +54,10 @@ _MARKER = re.compile(r"\[(\d+)\]")
 _CODE_PLACEHOLDER = re.compile(r"^@@CODE(\d+)@@$")
 _LIST_ONLY = re.compile(r"[-*+]|\d+")
 
-CitationPolicy = Literal["strip", "refuse"]
+
+class CitationPolicy(enum.StrEnum):
+    STRIP = "strip"
+    REFUSE = "refuse"
 
 
 class AnswerStatus(enum.StrEnum):
@@ -91,10 +96,13 @@ class CitationReview:
     cited_indexes: list[int]
 
 
-@dataclass(frozen=True)
-class GroundingVerdict:
+class GroundingVerdict(BaseModel):
+    """Grounding-check JSON. ``parse_grounding`` returns None when this shape is absent."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
     supported: bool
-    unsupported_claims: list[str]
+    unsupported_claims: list[str] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -134,7 +142,7 @@ def review_generation(
     Stripping that leaves no cited factual sentence refuses instead.
     """
     if not text.strip() or _is_sentinel(text):
-        return _refused(RefusalReason.MODEL_DECLINED)
+        return refused_answer(RefusalReason.MODEL_DECLINED)
     review = assess_citations(text, valid, max_share=max_share)
     if not review.triggered:
         return ReviewedAnswer(
@@ -143,14 +151,14 @@ def review_generation(
             status=AnswerStatus.ANSWERED,
             refusal_reason=None,
         )
-    if policy == "strip" and review.kept.strip() and review.cited_indexes:
+    if policy == CitationPolicy.STRIP and review.kept.strip() and review.cited_indexes:
         return ReviewedAnswer(
             answer=review.kept.strip(),
             cited_indexes=review.cited_indexes,
             status=AnswerStatus.ANSWERED,
             refusal_reason=None,
         )
-    return _refused(RefusalReason.CITATION_VIOLATION)
+    return refused_answer(RefusalReason.CITATION_VIOLATION)
 
 
 def assess_citations(text: str, valid: set[int], *, max_share: float) -> CitationReview:
@@ -283,7 +291,8 @@ def format_threshold_report(samples: list[ThresholdSample]) -> str:
     return "\n".join(lines)
 
 
-def _refused(reason: RefusalReason) -> ReviewedAnswer:
+def refused_answer(reason: RefusalReason) -> ReviewedAnswer:
+    """The one refusal sentence, with no citations. JSON and SSE both store this."""
     return ReviewedAnswer(
         answer=REFUSAL_MESSAGE,
         cited_indexes=[],

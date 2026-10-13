@@ -1,10 +1,12 @@
 """Application settings, read once from the environment at import time."""
 
 from functools import lru_cache
-from typing import Literal, Self
+from typing import Self
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.rag.refusal import CitationPolicy
 
 # Ask can request at most this many chunks. The HTTP schema uses the same cap.
 RETRIEVAL_MAX_K = 20
@@ -88,7 +90,7 @@ class Settings(BaseSettings):
     citation_uncited_max_share: float = Field(
         default=0.0, alias="CITATION_UNCITED_MAX_SHARE", ge=0, le=1
     )
-    citation_policy: Literal["strip", "refuse"] = Field(default="refuse", alias="CITATION_POLICY")
+    citation_policy: CitationPolicy = Field(default=CitationPolicy.REFUSE, alias="CITATION_POLICY")
     # Second model call. Off by default so a free-tier quota is spent on the answer.
     grounding_check_enabled: bool = Field(default=False, alias="GROUNDING_CHECK_ENABLED")
 

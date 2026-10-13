@@ -20,7 +20,6 @@ from app.llm.types import ChatMessage, LLMError, LLMResult, LLMUsage, add_usage
 from app.rag import answer as rag_answer
 from app.rag.answer import CompletedAnswer, Turn
 from app.rag.citations import CitationFilter, SourceChunk, citation_dict
-from app.rag.prompts import REFUSAL_MESSAGE
 from app.rag.refusal import (
     CLOSEST_LIMIT,
     AnswerStatus,
@@ -28,6 +27,7 @@ from app.rag.refusal import (
     RefusalReason,
     ReviewedAnswer,
     parse_grounding,
+    refused_answer,
     retrieval_gate_reason,
     review_generation,
 )
@@ -47,6 +47,9 @@ from app.schemas.ask import (
     SSE_RETRACT,
     SSE_RETRIEVAL,
     SSE_TOKEN,
+    DoneEvent,
+    RetractEvent,
+    RetrievalTraceRead,
     TokenUsageRead,
 )
 
@@ -244,10 +247,7 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
         return
 
     if saved.answer != streamed.strip():
-        yield (
-            SSE_RETRACT,
-            {"text": saved.answer, "refusal_reason": _reason_value(saved.refusal_reason)},
-        )
+        yield (SSE_RETRACT, _retract_payload(saved))
     yield (SSE_CITATIONS, {"citations": [citation_dict(source) for source in saved.citations]})
     yield (SSE_DONE, _done_payload(saved))
 
@@ -291,19 +291,13 @@ async def _resolve(turn: Turn, text: str) -> tuple[ReviewedAnswer, LLMUsage | No
         logger.info(
             "grounding check rejected the answer",
             extra={
-                "workspace_id": str(turn.workspace_id),
+                **_ask_fields(turn, AnswerStatus.REFUSED, RefusalReason.UNGROUNDED_CLAIMS),
+                "layer": "grounding",
+                "grounding_supported": False,
                 "unsupported_claims": len(verdict.unsupported_claims),
             },
         )
-        return (
-            ReviewedAnswer(
-                answer=REFUSAL_MESSAGE,
-                cited_indexes=[],
-                status=AnswerStatus.REFUSED,
-                refusal_reason=RefusalReason.UNGROUNDED_CLAIMS,
-            ),
-            usage,
-        )
+        return refused_answer(RefusalReason.UNGROUNDED_CLAIMS), usage
     return reviewed, usage
 
 
@@ -321,7 +315,12 @@ async def _ground(
     except LLMError as exc:
         logger.warning(
             "grounding check failed open",
-            extra={"workspace_id": str(turn.workspace_id), "error": type(exc).__name__},
+            extra={
+                "workspace_id": str(turn.workspace_id),
+                "conversation_id": str(turn.conversation.id),
+                "layer": "grounding",
+                "error": type(exc).__name__,
+            },
         )
         return None, None
     _mark_llm(turn, started)
@@ -329,7 +328,11 @@ async def _ground(
     if verdict is None:
         logger.warning(
             "grounding check parse failed",
-            extra={"workspace_id": str(turn.workspace_id), "snippet": result.text[:200]},
+            extra={
+                "workspace_id": str(turn.workspace_id),
+                "conversation_id": str(turn.conversation.id),
+                "layer": "grounding",
+            },
         )
         return None, result.usage
     return verdict, result.usage
@@ -340,15 +343,16 @@ def _citations(turn: Turn, indexes: list[int]) -> list[SourceChunk]:
 
 
 def _save_refusal(db: Session, turn: Turn, reason: RefusalReason) -> CompletedAnswer:
+    reviewed = refused_answer(reason)
     return _save(
         db,
         turn,
-        answer=REFUSAL_MESSAGE,
+        answer=reviewed.answer,
         citations=[],
         usage=turn.rewrite_usage,
         model=None,
-        status=AnswerStatus.REFUSED,
-        refusal_reason=reason,
+        status=reviewed.status,
+        refusal_reason=reviewed.refusal_reason,
     )
 
 
@@ -399,15 +403,15 @@ def _save(
     logger.info(
         "question answered",
         extra={
-            "workspace_id": str(turn.workspace_id),
-            "conversation_id": str(conversation.id),
+            **_ask_fields(turn, status, refusal_reason),
             "model": model,
             "latency_ms": latency_ms,
             "prompt_tokens": None if usage is None else usage.prompt_tokens,
             "completion_tokens": None if usage is None else usage.completion_tokens,
             "citations": len(citations),
-            "status": status.value,
-            "refusal_reason": _reason_value(refusal_reason),
+            "layer": _decision_layer(refusal_reason),
+            "top_rerank_score": turn.sources[0].rerank_score if turn.sources else None,
+            "refusal_min_score": get_settings().refusal_min_score,
             **turn.trace.as_dict(),
         },
     )
@@ -429,13 +433,20 @@ def _save(
     )
 
 
-def _usage_dict(usage: LLMUsage | None) -> dict[str, int | None] | None:
+def _usage_read(usage: LLMUsage | None) -> TokenUsageRead | None:
     if usage is None:
         return None
     return TokenUsageRead(
         prompt_tokens=usage.prompt_tokens,
         completion_tokens=usage.completion_tokens,
-    ).model_dump()
+    )
+
+
+def _usage_dict(usage: LLMUsage | None) -> dict[str, int | None] | None:
+    read = _usage_read(usage)
+    if read is None:
+        return None
+    return read.model_dump()
 
 
 def _retrieval_payload(turn: Turn) -> dict[str, object]:
@@ -451,23 +462,46 @@ def _retrieval_payload(turn: Turn) -> dict[str, object]:
     }
 
 
+def _retract_payload(saved: CompletedAnswer) -> dict[str, object]:
+    return RetractEvent(text=saved.answer, refusal_reason=saved.refusal_reason).model_dump(
+        mode="json"
+    )
+
+
 def _done_payload(saved: CompletedAnswer) -> dict[str, object]:
+    return DoneEvent(
+        conversation_id=saved.conversation_id,
+        message_id=saved.message_id,
+        latency_ms=saved.latency_ms,
+        usage=_usage_read(saved.usage),
+        model=saved.model,
+        retrieval_trace=RetrievalTraceRead.model_validate(saved.trace.as_dict()),
+        status=saved.status,
+        refusal_reason=saved.refusal_reason,
+    ).model_dump(mode="json")
+
+
+def _ask_fields(
+    turn: Turn, status: AnswerStatus, refusal_reason: RefusalReason | None
+) -> dict[str, object]:
     return {
-        "conversation_id": str(saved.conversation_id),
-        "message_id": str(saved.message_id),
-        "latency_ms": saved.latency_ms,
-        "usage": _usage_dict(saved.usage),
-        "model": saved.model,
-        "retrieval_trace": saved.trace.as_dict(),
-        "status": saved.status.value,
-        "refusal_reason": _reason_value(saved.refusal_reason),
+        "workspace_id": str(turn.workspace_id),
+        "conversation_id": str(turn.conversation.id),
+        "status": status.value,
+        "refusal_reason": None if refusal_reason is None else refusal_reason.value,
     }
 
 
-def _reason_value(reason: RefusalReason | None) -> str | None:
-    if reason is None:
-        return None
-    return reason.value
+def _decision_layer(reason: RefusalReason | None) -> str:
+    if reason is RefusalReason.NO_RELEVANT_EVIDENCE:
+        return "retrieval_gate"
+    if reason is RefusalReason.MODEL_DECLINED:
+        return "sentinel"
+    if reason is RefusalReason.CITATION_VIOLATION:
+        return "citation"
+    if reason is RefusalReason.UNGROUNDED_CLAIMS:
+        return "grounding"
+    return "none"
 
 
 def _mark_llm(turn: Turn, started: float) -> None:
