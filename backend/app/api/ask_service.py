@@ -25,6 +25,7 @@ from app.rag.retrieval.base import (
     DEFAULT_RETRIEVAL_MODE,
     RetrievalMode,
     RetrievedChunk,
+    elapsed_ms,
     ranking_score,
     stage_scores,
 )
@@ -350,4 +351,4 @@ def _done_payload(saved: CompletedAnswer) -> dict[str, object]:
 
 def _mark_llm(turn: Turn, started: float) -> None:
     """The answer call only. The follow-up rewrite is not part of llm_ms."""
-    turn.trace = replace(turn.trace, llm_ms=round((time.perf_counter() - started) * 1000))
+    turn.trace = replace(turn.trace, llm_ms=elapsed_ms(started))

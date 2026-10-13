@@ -119,3 +119,12 @@ def ranking_score(chunk: RetrievedChunk) -> float:
 
 def elapsed_ms(started: float) -> int:
     return round((time.perf_counter() - started) * 1000)
+
+
+def split_vector_stage_ms(retriever: object, elapsed: int) -> tuple[int, int]:
+    """Prefer a retriever's embed/vector split. Otherwise the whole call is vector search."""
+    embed_ms = getattr(retriever, "embed_ms", None)
+    vector_ms = getattr(retriever, "vector_ms", None)
+    if isinstance(embed_ms, int) and isinstance(vector_ms, int):
+        return embed_ms, vector_ms
+    return 0, elapsed

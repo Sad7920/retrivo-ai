@@ -5,6 +5,7 @@ import logging
 import sys
 import uuid
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -215,6 +216,7 @@ def test_rerank_flag_overrides_the_setting(monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert [hit.chunk_id for hit in skipped.chunks] == ["distractor", "filler", "answer"]
     assert skipped.chunks[0].rerank_score is None
+    assert skipped.trace.rerank_ms == 0
 
     kept = execute(
         uuid.uuid4(), "What is the solar rebate?", 1, RetrievalMode.HYBRID, _Fixed(bm25), None
@@ -339,7 +341,41 @@ def test_ask_survives_a_reranker_failure(as_user: AsUser, monkeypatch: pytest.Mo
     assert failed.json()["retrieval_trace"]["rerank_ms"] >= 0
 
 
-def _bench():
+def test_rerank_handles_empty_short_tied_and_long_lists() -> None:
+    assert rerank_chunks("q", [], 3) == ([], 0)
+    one = [_hit("only", "solar rebate", fused_score=0.1)]
+    assert rerank_chunks("  ", one, 3) == ([], 0)
+    assert rerank_chunks("q", one, 0) == ([], 0)
+
+    short, _elapsed = rerank_chunks(
+        "q",
+        one,
+        5,
+        reranker=Reranker(model_name="stub", model=_PreferAnswer()),
+    )
+    assert [hit.chunk_id for hit in short] == ["only"]
+    assert short[0].rerank_rank == 1
+
+    class _Ties:
+        def predict(self, pairs: list[tuple[str, str]], **_kwargs: object) -> list[float]:
+            return [1.0 for _pair in pairs]
+
+    long = "alpha " * 80
+    tied = [
+        _hit("a", long, fused_score=0.2),
+        _hit("a-copy", long, fused_score=0.2),
+    ]
+    ranked, _elapsed = rerank_chunks(
+        "q",
+        tied,
+        5,
+        reranker=Reranker(model_name="stub", model=_Ties(), max_length=16),
+    )
+    assert [hit.chunk_id for hit in ranked] == ["a", "a-copy"]
+    assert [hit.rerank_rank for hit in ranked] == [1, 2]
+
+
+def _bench() -> ModuleType:
     path = Path(__file__).resolve().parents[1] / "scripts" / "bench_retrieval.py"
     spec = importlib.util.spec_from_file_location("bench_retrieval", path)
     assert spec is not None and spec.loader is not None

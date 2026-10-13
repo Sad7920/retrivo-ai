@@ -222,6 +222,7 @@ def test_execute_reads_fusion_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(result.chunks) == 1
     assert result.chunks[0].fused_score == pytest.approx(1 / (10 + 1) + 1 / (10 + 1))
     assert result.trace.fusion_ms >= 0
+    assert result.trace.rerank_ms == 0
 
 
 def _ready_markdown(client: TestClient, workspace_id: str, name: str, text: str) -> str:

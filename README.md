@@ -220,9 +220,10 @@ cd backend
 uv run python scripts/bench_retrieval.py -n 20
 ```
 
-The first run downloads the embedding model and the cross-encoder. The printed
-table is p50 and p95 milliseconds for each stage. `llm_ms` is 0 here; that
-timer is the answer call on `/ask`.
+The first run downloads the embedding model and the cross-encoder
+(`RERANK_MODEL`). `-n` is how many queries to time (default 20). Those queries
+start after a warm-up, so the printed p50 and p95 per stage do not include the
+model load. `llm_ms` is 0 here; that timer is the answer call on `/ask`.
 
 Follow-up questions are rewritten into a standalone query using the last
 `CONVERSATION_HISTORY_MESSAGES` (default 6) before retrieval. The answer itself

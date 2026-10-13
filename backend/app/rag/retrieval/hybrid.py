@@ -7,7 +7,14 @@ import time
 import uuid
 from collections.abc import Callable
 
-from app.rag.retrieval.base import RetrievalMode, RetrievalTrace, RetrievedChunk, Retriever
+from app.rag.retrieval.base import (
+    RetrievalMode,
+    RetrievalTrace,
+    RetrievedChunk,
+    Retriever,
+    elapsed_ms,
+    split_vector_stage_ms,
+)
 from app.rag.retrieval.rrf import reciprocal_rank_fusion
 
 logger = logging.getLogger(__name__)
@@ -50,7 +57,7 @@ class HybridRetriever:
         bm25_hits, bm25_ms = _timed(lambda: self._bm25.retrieve(query, self._n2))
         limit = min(k, self._final_k)
         results, fusion_ms = _timed(lambda: _fuse(vector_hits, bm25_hits, self._rrf_k, limit))
-        embed_ms, vector_ms = _split_vector_ms(self._vector, vector_call_ms)
+        embed_ms, vector_ms = split_vector_stage_ms(self._vector, vector_call_ms)
         self.trace = RetrievalTrace(
             embed_ms=embed_ms,
             vector_ms=vector_ms,
@@ -111,16 +118,7 @@ def _fuse(
     return results
 
 
-def _split_vector_ms(vector: Retriever, elapsed_ms: int) -> tuple[int, int]:
-    """Use the retriever's own split when it recorded one. Otherwise the whole call is vector."""
-    embed_ms = getattr(vector, "embed_ms", None)
-    vector_ms = getattr(vector, "vector_ms", None)
-    if isinstance(embed_ms, int) and isinstance(vector_ms, int):
-        return embed_ms, vector_ms
-    return 0, elapsed_ms
-
-
 def _timed(fn: Callable[[], list[RetrievedChunk]]) -> tuple[list[RetrievedChunk], int]:
     started = time.perf_counter()
     value = fn()
-    return value, round((time.perf_counter() - started) * 1000)
+    return value, elapsed_ms(started)

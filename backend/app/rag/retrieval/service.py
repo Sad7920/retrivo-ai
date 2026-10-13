@@ -21,6 +21,8 @@ from app.rag.retrieval.base import (
     RetrievalTrace,
     RetrievedChunk,
     Retriever,
+    elapsed_ms,
+    split_vector_stage_ms,
 )
 from app.rag.retrieval.bm25 import BM25Retriever
 from app.rag.retrieval.cache import get_bm25_cache
@@ -98,15 +100,17 @@ def execute(
     trace = hybrid.trace
     if use_rerank:
         candidates = len(hits)
-        hits, rerank_ms = rerank_chunks(query, hits, k)
+        hits, rerank_ms = rerank_chunks(query, hits, k, workspace_id=workspace_id)
         trace = replace(trace, rerank_ms=rerank_ms)
         logger.info(
             "rerank stage finished",
             extra={
                 "workspace_id": str(workspace_id),
+                "model": settings.rerank_model,
                 "candidates": candidates,
                 "hits": len(hits),
                 "rerank_ms": rerank_ms,
+                "fallback": bool(hits) and hits[0].rerank_score is None,
             },
         )
     return RetrievalResult(chunks=hits, trace=trace)
@@ -121,16 +125,12 @@ def _timed_stage(
 ) -> RetrievalResult:
     started = time.perf_counter()
     hits = retrieve()
-    elapsed_ms = round((time.perf_counter() - started) * 1000)
+    elapsed = elapsed_ms(started)
     if stage == "vector":
-        embed_ms = getattr(retriever, "embed_ms", None)
-        vector_ms = getattr(retriever, "vector_ms", None)
-        if isinstance(embed_ms, int) and isinstance(vector_ms, int):
-            trace = RetrievalTrace(embed_ms=embed_ms, vector_ms=vector_ms)
-        else:
-            trace = RetrievalTrace(vector_ms=elapsed_ms)
+        embed_part, vector_part = split_vector_stage_ms(retriever, elapsed)
+        trace = RetrievalTrace(embed_ms=embed_part, vector_ms=vector_part)
     else:
-        trace = RetrievalTrace(bm25_ms=elapsed_ms)
+        trace = RetrievalTrace(bm25_ms=elapsed)
     logger.info(
         "retrieved chunks",
         extra={

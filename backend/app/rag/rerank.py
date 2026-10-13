@@ -13,6 +13,7 @@ import logging
 import math
 import threading
 import time
+import uuid
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
@@ -26,6 +27,14 @@ _BATCH_SIZE = 16
 # BERT pair encoding reserves [CLS] query [SEP] passage [SEP] when the tokenizer
 # does not say otherwise.
 _PAIR_SPECIAL_TOKENS = 3
+# Clamp so an extreme logit cannot overflow math.exp.
+_SIGMOID_CLAMP = 60.0
+# Used when the loaded model does not report a plausible max sequence length.
+_DEFAULT_MAX_SEQ_LENGTH = 512
+_MIN_REPORTED_MAX_LENGTH = 8
+_MAX_REPORTED_MAX_LENGTH = 8192
+# None lets sentence-transformers pick cuda, mps, or cpu.
+_DEFAULT_DEVICE: str | None = None
 
 _reranker: Reranker | None = None
 _reranker_lock = threading.Lock()
@@ -104,8 +113,7 @@ class Reranker:
 
         started = time.perf_counter()
         try:
-            # device=None lets sentence-transformers pick cuda, mps, or cpu.
-            model = CrossEncoder(self.model_name)
+            model = CrossEncoder(self.model_name, device=_DEFAULT_DEVICE)
         except Exception as exc:
             raise RuntimeError(
                 f"Could not load reranker {self.model_name}. "
@@ -139,11 +147,13 @@ def rerank_chunks(
     chunks: list[RetrievedChunk],
     top_k: int,
     reranker: PassageScorer | None = None,
+    *,
+    workspace_id: uuid.UUID | None = None,
 ) -> tuple[list[RetrievedChunk], int]:
     """Return the top ``top_k`` passages by cross-encoder score.
 
     On any failure, log and return the fused prefix. ``rerank_ms`` is how long
-    the attempt took, including a failed load.
+    the attempt took, including a failed load. ``workspace_id`` is for the log only.
     """
     if top_k < 1 or not chunks or not query.strip():
         return [], 0
@@ -155,10 +165,15 @@ def rerank_chunks(
         scores = ranker.score(query, [chunk.text for chunk in chunks])
         if len(scores) != len(chunks):
             raise RuntimeError("reranker returned a different number of scores")
-    except Exception:
+    except Exception as exc:
         logger.warning(
             "reranker failed; using fused order",
-            extra={"model": model_name, "candidates": len(chunks)},
+            extra={
+                "workspace_id": None if workspace_id is None else str(workspace_id),
+                "model": model_name,
+                "candidates": len(chunks),
+                "reason": _failure_reason(exc),
+            },
             exc_info=True,
         )
         return list(chunks[:top_k]), elapsed_ms(started)
@@ -180,12 +195,19 @@ def _identity() -> Any:
     return torch.nn.Identity()
 
 
+def _failure_reason(exc: Exception) -> str:
+    """Exception type and first line. Chunk text is not included."""
+    detail = str(exc).splitlines()[0][:160]
+    if not detail:
+        return type(exc).__name__
+    return f"{type(exc).__name__}: {detail}"
+
+
 def _sigmoid(value: float) -> float:
-    # Clamp so an extreme logit cannot overflow math.exp.
     if value >= 0:
-        z = math.exp(-min(value, 60.0))
+        z = math.exp(-min(value, _SIGMOID_CLAMP))
         return 1.0 / (1.0 + z)
-    z = math.exp(max(value, -60.0))
+    z = math.exp(max(value, -_SIGMOID_CLAMP))
     return z / (1.0 + z)
 
 
@@ -202,9 +224,13 @@ def _as_floats(raw: Any) -> list[float]:
 
 def _model_max_length(model: Any) -> int:
     length = getattr(model, "max_seq_length", None)
-    if isinstance(length, int) and not isinstance(length, bool) and 8 <= length <= 8192:
+    if (
+        isinstance(length, int)
+        and not isinstance(length, bool)
+        and _MIN_REPORTED_MAX_LENGTH <= length <= _MAX_REPORTED_MAX_LENGTH
+    ):
         return length
-    return 512
+    return _DEFAULT_MAX_SEQ_LENGTH
 
 
 def _truncate_pair(model: Any, query: str, text: str, limit: int) -> tuple[str, str]:
