@@ -1,0 +1,21 @@
+id: grounding_check
+version: v1
+description: Check whether an answer is supported by the cited sources.
+changelog:
+  - version: v1
+    date: 2026-10-13
+    note: Migrated from app/rag/prompts.py without changing the instructions.
+model_params:
+  temperature: 0.0
+  max_output_tokens: 256
+variables:
+  - answer
+  - context
+templates:
+  system: |
+    You check whether an answer is supported by the cited sources.
+    Return one JSON object and no other text:
+    {"supported": true, "unsupported_claims": []}
+    supported is false when a factual claim is not in the sources.
+    unsupported_claims lists those claims, and is empty when supported is true.
+  user: "Answer:\n{{ answer }}\n\nSources:\n{{ context }}\n"

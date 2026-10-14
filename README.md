@@ -12,8 +12,10 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M2.2.** Workspaces, Clerk auth, document ingestion, local
+**Status: milestone M2.4.** Workspaces, Clerk auth, document ingestion, local
 semantic search, a cross-encoder re-rank, a cited answer, and the workspace UI.
+Prompt text lives in `/prompts` as versioned YAML. Each assistant message
+records which version produced it.
 Upload a PDF or Markdown file, or a public URL, from `/app/w/{id}`. Parsing and
 embedding run in the background: the document moves to `ready` once its chunks are in Postgres and
 Chroma. Asking a question streams the answer over server-sent events; each
@@ -125,8 +127,8 @@ npm run dev
 ```bash
 # Backend
 cd backend
-uv run alembic upgrade head   # includes the message retrieval trace
-uv run pytest          # 129 tests; the live Gemini test is skipped
+uv run alembic upgrade head   # includes the message prompt ref and hash
+uv run pytest          # 188 tests; the live Gemini test is skipped
 # uv run pytest -m "not slow"  # skips the tests that load the real embedding model
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
@@ -252,6 +254,19 @@ The JSON body, the `done` event, and the assistant message include `status`
 refusal's `answer` is always "I don't have enough evidence in the provided
 documents to answer this." `closest_sources` lists up to three retrieved chunks,
 each labeled "related but insufficient".
+
+The JSON body and the `done` event also include `prompt_version` (`v1`). The
+assistant message stores `prompt_ref` (`answer@v1`) and `prompt_hash` (sha256 of
+that prompt file). User messages leave both null. Active versions are
+`prompts/manifest.yaml`. `PROMPT_OVERRIDES=answer=v2` selects another file
+without a code change. `answer.v2.yaml` is present and not active.
+
+```bash
+cd backend
+uv run python -m app.prompts list
+uv run python -m app.prompts show answer
+uv run python -m app.prompts diff answer v1 v2
+```
 
 Suggest a threshold from a JSONL file of `{"question": "...", "answerable": true}`:
 

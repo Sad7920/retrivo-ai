@@ -93,6 +93,9 @@ class Settings(BaseSettings):
     citation_policy: CitationPolicy = Field(default=CitationPolicy.REFUSE, alias="CITATION_POLICY")
     # Second model call. Off by default so a free-tier quota is spent on the answer.
     grounding_check_enabled: bool = Field(default=False, alias="GROUNDING_CHECK_ENABLED")
+    # Comma-separated id=version pairs. Empty follows prompts/manifest.yaml.
+    # Example: answer=v2
+    prompt_overrides: str = Field(default="", alias="PROMPT_OVERRIDES")
 
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")

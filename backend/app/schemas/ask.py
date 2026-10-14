@@ -98,6 +98,7 @@ class AskResponse(BaseModel):
     latency_ms: int
     usage: TokenUsageRead | None
     model: str | None
+    prompt_version: str
     retrieval_trace: RetrievalTraceRead
 
 
@@ -123,6 +124,8 @@ class MessageRead(BaseModel):
     latency_ms: int | None
     token_usage: TokenUsageRead | None
     retrieval_trace: RetrievalTraceRead | None = None
+    prompt_ref: str | None = None
+    prompt_hash: str | None = None
     created_at: datetime
 
 
@@ -156,6 +159,7 @@ class DoneEvent(BaseModel):
     retrieval_trace: RetrievalTraceRead
     status: AnswerStatus
     refusal_reason: RefusalReason | None = None
+    prompt_version: str
 
 
 class ErrorEvent(BaseModel):

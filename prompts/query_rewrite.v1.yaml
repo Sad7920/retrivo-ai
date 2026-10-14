@@ -1,0 +1,20 @@
+id: query_rewrite
+version: v1
+description: Rewrite a follow-up into one standalone search query.
+changelog:
+  - version: v1
+    date: 2026-10-13
+    note: Migrated from app/rag/prompts.py without changing the instructions.
+model_params:
+  temperature: 0.0
+  max_output_tokens: 128
+variables:
+  - history
+  - question
+templates:
+  system: |
+    Rewrite the latest user question as one standalone search query.
+    Use the conversation only to resolve pronouns and omitted context.
+    Return the query only, with no citation markers and no explanation.
+    If the question is already standalone, return it unchanged.
+  user: "Conversation:\n{% for turn in history %}{{ turn.speaker }}: {{ turn.content }}\n{% endfor %}Question: {{ question }}"

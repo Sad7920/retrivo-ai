@@ -9,8 +9,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db.models import Chunk
+from app.core.config import get_settings
+from app.db.models import Chunk, Message, MessageRole
 from app.llm.types import RATE_LIMIT_MESSAGE, LLMRateLimitError
+from app.prompts import get_prompt
 from app.rag.prompts import REFUSAL_MESSAGE
 from app.rag.retrieval.base import RetrievalMode, RetrievalResult, Retriever
 from app.rag.retrieval.service import execute as execute_retrieval
@@ -143,7 +145,7 @@ def test_k_limits_the_numbered_sources(as_user: AsUser, llm: FakeLLMClient) -> N
 
 
 def test_empty_workspace_refuses_without_calling_the_model(
-    as_user: AsUser, llm: FakeLLMClient
+    as_user: AsUser, db: Session, llm: FakeLLMClient
 ) -> None:
     client, workspace_id = _workspace(as_user, name="Empty")
     response = client.post(
@@ -159,8 +161,14 @@ def test_empty_workspace_refuses_without_calling_the_model(
     assert body["sources"] == []
     assert body["closest_sources"] == []
     assert body["model"] is None
+    assert body["prompt_version"] == "v1"
     assert body["retrieval_trace"]["llm_ms"] == 0
     assert llm.calls == []
+    db.rollback()
+    stored = db.scalar(select(Message).where(Message.id == uuid.UUID(body["message_id"])))
+    assert stored is not None
+    assert stored.prompt_ref == "answer@v1"
+    assert stored.prompt_hash == get_prompt("answer").content_hash
 
 
 def test_sse_event_order_and_cleaned_tokens(as_user: AsUser, llm: FakeLLMClient) -> None:
@@ -198,6 +206,7 @@ def test_sse_event_order_and_cleaned_tokens(as_user: AsUser, llm: FakeLLMClient)
     done = events[-1][1]
     assert done["usage"] == {"prompt_tokens": 10, "completion_tokens": 5}
     assert done["status"] == "answered"
+    assert done["prompt_version"] == "v1"
     assert done["refusal_reason"] is None
     assert isinstance(done["latency_ms"], int)
     retrieval = events[0][1]
@@ -385,3 +394,67 @@ def test_ask_requires_auth_and_rejects_a_blank_question(
         ).status_code
         == 422
     )
+
+
+def test_ask_stores_prompt_ref_and_hash(as_user: AsUser, db: Session, llm: FakeLLMClient) -> None:
+    client, workspace_id = _workspace(as_user, name="Prompted")
+    _upload_markdown(client, workspace_id)
+    response = client.post(
+        f"/workspaces/{workspace_id}/ask",
+        json={"question": "What is the solar rebate?"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    prompt = get_prompt("answer")
+    assert body["prompt_version"] == "v1"
+    assert llm.params[-1]["temperature"] == prompt.model_params.temperature
+    assert llm.params[-1]["max_output_tokens"] == prompt.model_params.max_output_tokens
+
+    db.rollback()
+    assistant = db.scalar(select(Message).where(Message.id == uuid.UUID(body["message_id"])))
+    assert assistant is not None
+    assert assistant.role == MessageRole.ASSISTANT
+    assert assistant.prompt_ref == prompt.ref == "answer@v1"
+    assert assistant.prompt_hash == prompt.content_hash
+    user = db.scalar(
+        select(Message).where(
+            Message.conversation_id == assistant.conversation_id,
+            Message.role == MessageRole.USER,
+        )
+    )
+    assert user is not None
+    assert user.prompt_ref is None
+    assert user.prompt_hash is None
+
+    rows = client.get(f"/conversations/{body['conversation_id']}/messages")
+    assert rows.status_code == 200
+    listed = rows.json()
+    assert listed[0]["prompt_ref"] is None
+    assert listed[0]["prompt_hash"] is None
+    assert listed[1]["prompt_ref"] == "answer@v1"
+    assert listed[1]["prompt_hash"] == prompt.content_hash
+
+
+def test_prompt_override_switches_the_answer_version(
+    as_user: AsUser, db: Session, llm: FakeLLMClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROMPT_OVERRIDES", "answer=v2")
+    get_settings.cache_clear()
+    client, workspace_id = _workspace(as_user, name="Override")
+    _upload_markdown(client, workspace_id)
+    response = client.post(
+        f"/workspaces/{workspace_id}/ask",
+        json={"question": "What is the solar rebate?"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    prompt = get_prompt("answer", "v2")
+    assert body["prompt_version"] == "v2"
+    system = next(message.content for message in llm.calls[-1] if message.role == "system")
+    assert "Be brief." in system
+    assert "Be concise." not in system
+    db.rollback()
+    stored = db.scalar(select(Message).where(Message.id == uuid.UUID(body["message_id"])))
+    assert stored is not None
+    assert stored.prompt_ref == "answer@v2"
+    assert stored.prompt_hash == prompt.content_hash

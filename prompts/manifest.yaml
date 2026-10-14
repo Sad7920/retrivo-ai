@@ -1,0 +1,4 @@
+# Active prompt versions. PROMPT_OVERRIDES can replace one entry, for example answer=v2.
+answer: v1
+query_rewrite: v1
+grounding_check: v1

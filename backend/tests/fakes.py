@@ -29,12 +29,14 @@ class FakeLLMClient:
         self.answer = answer
         self.fail: Exception | None = None
         self.calls: list[list[ChatMessage]] = []
+        self.params: list[dict[str, object]] = []
         self.model = "fake-gemini"
         # JSON returned when the grounding prompt is used. None means supported.
         self.grounding: str | None = None
 
     def generate(self, messages: list[ChatMessage], **params: object) -> LLMResult:
         self.calls.append(list(messages))
+        self.params.append(dict(params))
         if self.fail is not None:
             raise self.fail
         return LLMResult(

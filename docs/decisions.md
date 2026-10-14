@@ -285,3 +285,15 @@ Every refusal stores and returns the same sentence: "I don't have enough evidenc
 
 **Cost.** A follow-up still spends a rewrite call before the gate can refuse. Closest passages are not stored on the message, so a refreshed refusal card has the sentence and not the passages. Raising `CITATION_UNCITED_MAX_SHARE` allows answered text with some uncited sentences. The default 0.15 is a starting point until the calibration script is run on a real corpus.
 
+---
+
+## 2026-10-13 — M2.4: Prompts are files, and the answer prompt is what gets recorded
+
+**Context.** The answer, rewrite, and grounding instructions were constants in `app/rag/prompts.py`. Comparing two wordings meant a code change, and a stored answer did not say which wording produced it.
+
+**Decision.** Each prompt is a YAML file under `/prompts` (`answer.v1.yaml`, `query_rewrite.v1.yaml`, `grounding_check.v1.yaml`). `prompts/manifest.yaml` names the active version. `PROMPT_OVERRIDES=answer=v2` replaces a manifest entry for the process. `answer.v2.yaml` exists and is not active. Temperature and `max_output_tokens` live in the file's `model_params`, so an override can change them without a code edit. The loader checks the file at startup: missing, malformed, a template name that was not declared, or a declared name that no template uses. `get_prompt(id).ref` is `answer@v1`. `content_hash` is the sha256 of the file bytes.
+
+The assistant message stores that ref and hash, including when a refusal never calls the model, because the answer prompt was still the one selected. User messages leave both columns null. `/ask` and the SSE `done` event return `prompt_version` as the version token (`v1`), not the full ref. The rewrite and grounding prompts are not stored on the message. `SENTINEL` and the refusal sentence stay in Python: the checker compares against them, and the answer file contains the same sentinel word. History clipping for the rewrite stays in Python; the user template only formats the lines.
+
+**Cost.** The sentinel word is written in two places. A prompt that is not the active version is not checked until something selects it. The hash changes when the file's bytes change, including a changelog edit that does not change the instructions.
+

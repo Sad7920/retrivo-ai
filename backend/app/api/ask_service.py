@@ -53,13 +53,8 @@ from app.schemas.ask import (
     TokenUsageRead,
 )
 
-_GROUNDING_TEMPERATURE = 0.0
-_GROUNDING_MAX_TOKENS = 256
-
 logger = logging.getLogger(__name__)
 
-_ANSWER_TEMPERATURE = 0.2
-_ANSWER_MAX_TOKENS = 1024
 # The user row is stored one millisecond earlier so it sorts before the assistant row.
 _MESSAGE_ORDER_GAP = timedelta(milliseconds=1)
 
@@ -143,17 +138,22 @@ async def prepare_turn(
     bm25 = None if mode is RetrievalMode.VECTOR else bm25_retriever(db, workspace_id)
     retrieved = await asyncio.to_thread(execute, workspace_id, standalone, k, mode, bm25, rerank)
     sources = load_sources(db, workspace_id, retrieved.chunks)
-    messages = rag_answer._answer_messages(standalone, sources)
+    prompt, rendered = rag_answer.render_answer(standalone, sources)
     return Turn(
         workspace_id=workspace_id,
         conversation=conversation,
         question=question,
         standalone_query=standalone,
         sources=sources,
-        messages=messages,
+        messages=rendered.messages,
         rewrite_usage=rewrite_usage,
         started=started,
         trace=retrieved.trace,
+        prompt_ref=prompt.ref,
+        prompt_hash=prompt.content_hash,
+        prompt_version=prompt.version,
+        temperature=rendered.model_params.temperature,
+        max_output_tokens=rendered.model_params.max_output_tokens,
     )
 
 
@@ -162,7 +162,12 @@ async def complete_ask(db: Session, turn: Turn) -> CompletedAnswer:
     if gate is not None:
         return _save_refusal(db, turn, gate)
     llm_started = time.perf_counter()
-    result = await asyncio.to_thread(_generate, turn.messages)
+    result = await asyncio.to_thread(
+        _generate,
+        turn.messages,
+        temperature=turn.temperature,
+        max_output_tokens=turn.max_output_tokens,
+    )
     _mark_llm(turn, llm_started)
     resolved, grounding_usage = await _resolve(turn, result.text)
     return _save(
@@ -199,8 +204,8 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
     try:
         token_stream = llm_api.get_llm_client().stream(
             turn.messages,
-            temperature=_ANSWER_TEMPERATURE,
-            max_output_tokens=_ANSWER_MAX_TOKENS,
+            temperature=turn.temperature,
+            max_output_tokens=turn.max_output_tokens,
         )
         async for delta in token_stream:
             emitted = citation_filter.push(delta)
@@ -255,8 +260,8 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
 def _generate(
     messages: list[ChatMessage],
     *,
-    temperature: float = _ANSWER_TEMPERATURE,
-    max_output_tokens: int = _ANSWER_MAX_TOKENS,
+    temperature: float,
+    max_output_tokens: int,
 ) -> LLMResult:
     return llm_api.get_llm_client().generate(
         messages,
@@ -286,7 +291,7 @@ async def _resolve(turn: Turn, text: str) -> tuple[ReviewedAnswer, LLMUsage | No
     if reviewed.status is not AnswerStatus.ANSWERED or not settings.grounding_check_enabled:
         return reviewed, None
     citations = _citations(turn, reviewed.cited_indexes)
-    verdict, usage = await _ground(turn, reviewed.answer, citations)
+    verdict, usage = await _ground(reviewed.answer, citations, turn)
     if verdict is not None and not verdict.supported:
         logger.info(
             "grounding check rejected the answer",
@@ -302,15 +307,16 @@ async def _resolve(turn: Turn, text: str) -> tuple[ReviewedAnswer, LLMUsage | No
 
 
 async def _ground(
-    turn: Turn, answer: str, citations: list[SourceChunk]
+    answer: str, citations: list[SourceChunk], turn: Turn
 ) -> tuple[GroundingVerdict | None, LLMUsage | None]:
     started = time.perf_counter()
+    rendered = rag_answer.render_grounding(answer, citations)
     try:
         result = await asyncio.to_thread(
             _generate,
-            rag_answer.grounding_messages(answer, citations),
-            temperature=_GROUNDING_TEMPERATURE,
-            max_output_tokens=_GROUNDING_MAX_TOKENS,
+            rendered.messages,
+            temperature=rendered.model_params.temperature,
+            max_output_tokens=rendered.model_params.max_output_tokens,
         )
     except LLMError as exc:
         logger.warning(
@@ -392,6 +398,8 @@ def _save(
         retrieval_trace=turn.trace.as_dict(),
         status=status,
         refusal_reason=refusal_reason,
+        prompt_ref=turn.prompt_ref,
+        prompt_hash=turn.prompt_hash,
         created_at=now + _MESSAGE_ORDER_GAP,
     )
     db.add_all([user, assistant])
@@ -405,6 +413,8 @@ def _save(
         extra={
             **_ask_fields(turn, status, refusal_reason),
             "model": model,
+            "prompt_ref": turn.prompt_ref,
+            "prompt_hash": turn.prompt_hash,
             "latency_ms": latency_ms,
             "prompt_tokens": None if usage is None else usage.prompt_tokens,
             "completion_tokens": None if usage is None else usage.completion_tokens,
@@ -430,6 +440,7 @@ def _save(
         status=status,
         refusal_reason=refusal_reason,
         closest_sources=closest,
+        prompt_version=turn.prompt_version,
     )
 
 
@@ -478,6 +489,7 @@ def _done_payload(saved: CompletedAnswer) -> dict[str, object]:
         retrieval_trace=RetrievalTraceRead.model_validate(saved.trace.as_dict()),
         status=saved.status,
         refusal_reason=saved.refusal_reason,
+        prompt_version=saved.prompt_version,
     ).model_dump(mode="json")
 
 

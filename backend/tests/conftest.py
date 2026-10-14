@@ -28,6 +28,9 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 # Production defaults re-ranking on. Force it off here so the suite never
 # downloads the cross-encoder. Tests that need it pass a stub.
 os.environ["RERANK_ENABLED"] = "false"
+# A developer .env may pin a prompt version. Tests follow the manifest unless
+# they set PROMPT_OVERRIDES themselves.
+os.environ["PROMPT_OVERRIDES"] = ""
 
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy import create_engine, event  # noqa: E402

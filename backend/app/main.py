@@ -6,6 +6,7 @@ from app.api.routes import ask, conversations, documents, health, me, search, wo
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.llm.types import LLMError, LLMRateLimitError, LLMUnavailableError
+from app.prompts import boot_prompts
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -33,6 +34,9 @@ app.include_router(documents.router)
 app.include_router(ask.router)
 app.include_router(conversations.workspace_router)
 app.include_router(conversations.router)
+
+# A missing or malformed active prompt stops import, before the process serves.
+boot_prompts()
 
 
 @app.exception_handler(LLMRateLimitError)

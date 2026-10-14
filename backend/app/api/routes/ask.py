@@ -147,6 +147,7 @@ def _response(completed: CompletedAnswer) -> AskResponse:
         latency_ms=completed.latency_ms,
         usage=usage,
         model=completed.model,
+        prompt_version=completed.prompt_version,
         retrieval_trace=RetrievalTraceRead.model_validate(completed.trace.as_dict()),
     )
 
