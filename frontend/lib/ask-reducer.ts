@@ -1,4 +1,4 @@
-import type { AskStreamEvent, Citation, RetrievedSource } from "./api";
+import type { AskDebug, AskStreamEvent, Citation, RefusalReason, RetrievedSource } from "./api";
 
 /** The assistant turn fields an SSE event can change. */
 export type AssistantTurn = {
@@ -8,6 +8,10 @@ export type AssistantTurn = {
   searching: boolean;
   failedMessage: string | null;
   refused: boolean;
+  refusalReason: RefusalReason | null;
+  debug: AskDebug | null;
+  retracted: boolean;
+  messageId: string | null;
 };
 
 export function reduceAskEvent(turn: AssistantTurn, event: AskStreamEvent): AssistantTurn {
@@ -22,14 +26,29 @@ export function reduceAskEvent(turn: AssistantTurn, event: AskStreamEvent): Assi
         content: event.data.text,
         searching: false,
         refused: event.data.refusal_reason != null,
+        refusalReason: event.data.refusal_reason,
+        retracted: event.data.refusal_reason != null,
         citations: event.data.refusal_reason != null ? [] : turn.citations,
       };
     case "citations":
       return { ...turn, citations: event.data.citations };
     case "error":
       return { ...turn, searching: false, failedMessage: event.data.message };
-    case "done":
-      if (event.data.status !== "refused" || turn.refused) return turn;
-      return { ...turn, refused: true, searching: false };
+    case "done": {
+      const refused = event.data.status === "refused" || turn.refused;
+      const debug = event.data.debug ?? turn.debug;
+      const refusalReason = event.data.refusal_reason ?? turn.refusalReason;
+      const messageId = event.data.message_id;
+      if (
+        refused === turn.refused &&
+        debug === turn.debug &&
+        refusalReason === turn.refusalReason &&
+        messageId === turn.messageId &&
+        !turn.searching
+      ) {
+        return turn;
+      }
+      return { ...turn, refused, searching: false, debug, refusalReason, messageId };
+    }
   }
 }

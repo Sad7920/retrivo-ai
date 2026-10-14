@@ -89,6 +89,52 @@ export type RetrievalTrace = {
   llm_ms: number;
 };
 
+export type RetrievalMode = "vector" | "bm25" | "hybrid";
+
+export type DebugCandidate = {
+  chunk_id: string;
+  document_id: string;
+  document_name: string;
+  source_type: SourceType;
+  page: number | null;
+  page_end: number | null;
+  heading: string | null;
+  heading_path: string[];
+  paragraph_start: number;
+  paragraph_end: number;
+  snippet: string;
+  text: string;
+  source_uri: string | null;
+  vector_rank: number | null;
+  vector_score: number | null;
+  bm25_rank: number | null;
+  bm25_score: number | null;
+  fused_rank: number | null;
+  fused_score: number | null;
+  rerank_rank: number | null;
+  rerank_score: number | null;
+  used_in_context: boolean;
+};
+
+export type DebugThresholds = {
+  refusal_min_score: number;
+  citation_uncited_max_share: number;
+  k: number;
+  rerank: boolean;
+};
+
+export type AskDebug = {
+  mode: RetrievalMode;
+  timings: RetrievalTrace;
+  candidates: DebugCandidate[];
+  prompt_ref: string;
+  model: string | null;
+  token_usage: TokenUsage | null;
+  status: AnswerStatus;
+  refusal_reason: RefusalReason | null;
+  thresholds: DebugThresholds;
+};
+
 export type ChatMessage = {
   id: string;
   conversation_id: string;
@@ -100,6 +146,7 @@ export type ChatMessage = {
   latency_ms: number | null;
   token_usage: TokenUsage | null;
   retrieval_trace: RetrievalTrace | null;
+  debug: AskDebug | null;
   created_at: string;
 };
 
@@ -125,6 +172,7 @@ export type AskStreamEvent =
         retrieval_trace?: RetrievalTrace;
         status: AnswerStatus;
         refusal_reason: RefusalReason | null;
+        debug?: AskDebug;
       };
     }
   | { event: "error"; data: { message: string } };
@@ -334,7 +382,7 @@ function emitAskEvent(frame: SseFrame, onEvent: (event: AskStreamEvent) => void)
 
 /**
  * Known event names become the discriminated union. Unknown names are dropped
- * by the caller. `debug` (M2.5) can be added as another switch arm.
+ * by the caller. A debug object on `done` is optional.
  */
 export function decodeAskEvent(event: AskEventName, data: unknown): AskStreamEvent {
   if (!isRecord(data)) throw new TypeError(`Malformed ${event} event`);
@@ -392,7 +440,113 @@ function asDone(data: Record<string, unknown>): DoneData {
   if (data.retrieval_trace !== undefined) {
     done.retrieval_trace = asTrace(data.retrieval_trace);
   }
+  if (isRecord(data.debug)) {
+    done.debug = asDebug(data.debug);
+  }
   return done;
+}
+
+export function readDebug(value: unknown): AskDebug | null {
+  if (value == null) return null;
+  try {
+    return asDebug(value);
+  } catch (error) {
+    if (error instanceof TypeError) return null;
+    throw error;
+  }
+}
+
+function asDebug(value: unknown): AskDebug {
+  if (!isRecord(value) || !isRetrievalMode(value.mode) || !Array.isArray(value.candidates)) {
+    throw new TypeError("Malformed debug payload");
+  }
+  if (typeof value.prompt_ref !== "string" || !isNullableString(value.model)) {
+    throw new TypeError("Malformed debug payload");
+  }
+  return {
+    mode: value.mode,
+    timings: asTrace(value.timings),
+    candidates: value.candidates.map(asCandidate),
+    prompt_ref: value.prompt_ref,
+    model: value.model,
+    token_usage: asUsage(value.token_usage),
+    status: asStatus(value.status),
+    refusal_reason: asRefusalReason(value.refusal_reason),
+    thresholds: asThresholds(value.thresholds),
+  };
+}
+
+function asCandidate(value: unknown): DebugCandidate {
+  if (!isRecord(value) || !isSourceType(value.source_type) || !isStringList(value.heading_path)) {
+    throw new TypeError("Malformed debug candidate");
+  }
+  if (
+    typeof value.chunk_id !== "string" ||
+    typeof value.document_id !== "string" ||
+    typeof value.document_name !== "string" ||
+    typeof value.snippet !== "string" ||
+    typeof value.text !== "string" ||
+    typeof value.paragraph_start !== "number" ||
+    typeof value.paragraph_end !== "number" ||
+    typeof value.used_in_context !== "boolean" ||
+    !isNullableNumber(value.page) ||
+    !isNullableNumber(value.page_end) ||
+    !isNullableString(value.heading) ||
+    !isNullableString(value.source_uri)
+  ) {
+    throw new TypeError("Malformed debug candidate");
+  }
+  return {
+    chunk_id: value.chunk_id,
+    document_id: value.document_id,
+    document_name: value.document_name,
+    source_type: value.source_type,
+    page: value.page,
+    page_end: value.page_end,
+    heading: value.heading,
+    heading_path: value.heading_path,
+    paragraph_start: value.paragraph_start,
+    paragraph_end: value.paragraph_end,
+    snippet: value.snippet,
+    text: value.text,
+    source_uri: value.source_uri,
+    vector_rank: asNullableRank(value.vector_rank),
+    vector_score: asNullableRank(value.vector_score),
+    bm25_rank: asNullableRank(value.bm25_rank),
+    bm25_score: asNullableRank(value.bm25_score),
+    fused_rank: asNullableRank(value.fused_rank),
+    fused_score: asNullableRank(value.fused_score),
+    rerank_rank: asNullableRank(value.rerank_rank),
+    rerank_score: asNullableRank(value.rerank_score),
+    used_in_context: value.used_in_context,
+  };
+}
+
+function asThresholds(value: unknown): DebugThresholds {
+  if (
+    !isRecord(value) ||
+    typeof value.refusal_min_score !== "number" ||
+    typeof value.citation_uncited_max_share !== "number" ||
+    typeof value.k !== "number" ||
+    typeof value.rerank !== "boolean"
+  ) {
+    throw new TypeError("Malformed debug thresholds");
+  }
+  return {
+    refusal_min_score: value.refusal_min_score,
+    citation_uncited_max_share: value.citation_uncited_max_share,
+    k: value.k,
+    rerank: value.rerank,
+  };
+}
+
+function asNullableRank(value: unknown): number | null {
+  if (!isNullableNumber(value)) throw new TypeError("Malformed debug candidate");
+  return value;
+}
+
+function isRetrievalMode(value: unknown): value is RetrievalMode {
+  return value === "vector" || value === "bm25" || value === "hybrid";
 }
 
 const REFUSAL_REASONS = [
@@ -543,7 +697,14 @@ export function createApiClient(token: string | null) {
 
     askStream: async (
       workspaceId: string,
-      body: { question: string; conversation_id?: string | null },
+      body: {
+        question: string;
+        conversation_id?: string | null;
+        k?: number;
+        mode?: RetrievalMode;
+        rerank?: boolean;
+        debug?: boolean;
+      },
       onEvent: (event: AskStreamEvent) => void,
       signal?: AbortSignal
     ) => {
@@ -552,13 +713,19 @@ export function createApiClient(token: string | null) {
         "Content-Type": "application/json",
       };
       if (token) headers.Authorization = `Bearer ${token}`;
-      const response = await fetch(`${BASE_URL}/workspaces/${workspaceId}/ask?stream=true`, {
+      const params = new URLSearchParams({ stream: "true" });
+      if (body.debug) params.set("debug", "true");
+      const payload: Record<string, unknown> = {
+        question: body.question,
+        conversation_id: body.conversation_id ?? null,
+      };
+      if (body.k != null) payload.k = body.k;
+      if (body.mode != null) payload.mode = body.mode;
+      if (body.rerank != null) payload.rerank = body.rerank;
+      const response = await fetch(`${BASE_URL}/workspaces/${workspaceId}/ask?${params}`, {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          question: body.question,
-          conversation_id: body.conversation_id ?? null,
-        }),
+        body: JSON.stringify(payload),
         cache: "no-store",
         signal,
       });

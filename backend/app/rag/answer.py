@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from typing import Any
 
 from app import llm as llm_api
 from app.db.models import Conversation, Message, MessageRole
@@ -12,7 +13,7 @@ from app.prompts.loader import Prompt, RenderedPrompt, get_prompt
 from app.prompts.models import PromptId
 from app.rag.citations import SourceChunk, clean_answer, format_source, strip_markers
 from app.rag.refusal import AnswerStatus, RefusalReason
-from app.rag.retrieval.base import RetrievalTrace
+from app.rag.retrieval.base import RetrievalMode, RetrievalTrace, RetrievedChunk
 
 _REWRITE_MAX_CHARS = 500
 _HISTORY_SNIPPET_CHARS = 400
@@ -35,6 +36,10 @@ class Turn:
     prompt_version: str
     temperature: float
     max_output_tokens: int
+    mode: RetrievalMode
+    k: int
+    reranked: bool
+    candidates: list[RetrievedChunk]
 
 
 @dataclass
@@ -53,6 +58,7 @@ class CompletedAnswer:
     refusal_reason: RefusalReason | None
     closest_sources: list[SourceChunk]
     prompt_version: str
+    debug: dict[str, Any]
 
 
 def rewrite_question(history: list[Message], question: str) -> tuple[str, LLMUsage | None]:

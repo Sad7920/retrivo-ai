@@ -3,11 +3,12 @@
 import { UserButton } from "@clerk/nextjs";
 import { cva } from "class-variance-authority";
 import { cn } from "cn";
-import { Menu, Plus, SquarePen, Trash2 } from "lucide-react";
+import { Menu, Plus, Settings, SquarePen, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
+import { DeveloperSettings } from "@/components/app/developer-settings";
 import { NewWorkspaceDialog } from "@/components/app/new-workspace-dialog";
 import { useWorkspace } from "@/components/app/workspace-context";
 import { Wordmark } from "@/components/retrivo/wordmark";
@@ -34,6 +35,7 @@ function SidebarBody({
   onNavigate: () => void;
 }) {
   const pathname = usePathname();
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 p-3">
@@ -83,8 +85,14 @@ function SidebarBody({
 
       <div className="flex items-center justify-between border-t border-border pt-3">
         <UserButton />
-        <ThemeToggle />
+        <div className="flex items-center gap-1">
+          <Button type="button" variant="ghost" size="icon" aria-label="Settings" onClick={() => setSettingsOpen(true)}>
+            <Settings aria-hidden />
+          </Button>
+          <ThemeToggle />
+        </div>
       </div>
+      <DeveloperSettings open={settingsOpen} onOpenChange={setSettingsOpen} />
     </div>
   );
 }

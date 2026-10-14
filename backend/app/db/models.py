@@ -219,7 +219,11 @@ class Conversation(Base):
 
 
 class Message(Base):
-    """One turn. Citations, usage, the retrieval trace, and the answer prompt are assistant-only."""
+    """One turn.
+
+    Citations, usage, the retrieval trace, the debug payload, and the answer
+    prompt are assistant-only.
+    """
 
     __tablename__ = "messages"
 
@@ -255,6 +259,11 @@ class Message(Base):
     # User rows leave both null. prompt_ref is "answer@v1"; prompt_hash is the file sha256.
     prompt_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
     prompt_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Assistant rows only. The ask response includes this only when debug=true;
+    # the message read always does, and that route is owner-scoped.
+    debug: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import enum
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 # Stage timings on a retrieval trace, in milliseconds.
@@ -51,6 +51,7 @@ class RetrievedChunk:
     bm25_score: float | None = None
     bm25_rank: int | None = None
     fused_score: float | None = None
+    fused_rank: int | None = None
     rerank_score: float | None = None
     rerank_rank: int | None = None
 
@@ -72,8 +73,17 @@ class RetrievalTrace:
 
 @dataclass(frozen=True)
 class RetrievalResult:
+    """`chunks` is the prompt window. `candidates` is the wider pool, best first.
+
+    `candidates` is empty only when a caller built the result by hand. Retrieval
+    fills it, including chunks that did not make the prompt window.
+    `reranked` is true when the re-rank stage was attempted.
+    """
+
     chunks: list[RetrievedChunk]
     trace: RetrievalTrace
+    candidates: list[RetrievedChunk] = field(default_factory=list)
+    reranked: bool = False
 
 
 class Retriever(Protocol):

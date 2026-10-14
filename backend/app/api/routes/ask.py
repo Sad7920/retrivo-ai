@@ -31,6 +31,7 @@ from app.schemas.ask import (
     CitationRead,
     CitationsEvent,
     ClosestSourceRead,
+    DebugRead,
     DoneEvent,
     ErrorEvent,
     RetractEvent,
@@ -65,13 +66,17 @@ async def ask_workspace(
     request: Request,
     db: DbSession,
     stream: Annotated[bool, Query()] = False,
+    debug: Annotated[bool, Query()] = False,
 ) -> AskResponse | StreamingResponse:
     """Answer from the workspace's chunks.
 
     JSON is the default. `Accept: text/event-stream` or `?stream=true` switches
     to server-sent events: retrieval, token, retract, citations, done, and error.
     `retract` replaces tokens already sent when a check after generation changes
-    the answer.
+    the answer. `?debug=true` adds the retrieval trace to the JSON body and the
+    `done` event. The caller is already the workspace owner; a stranger is 404
+    before any debug payload is built. The payload is stored on the message
+    either way.
     """
     conversation = _conversation(db, workspace.id, payload.conversation_id, payload.question)
     k = payload.k if payload.k is not None else get_settings().final_k
@@ -86,11 +91,11 @@ async def ask_workspace(
     )
     if _wants_stream(request, stream):
         return StreamingResponse(
-            _sse(db, turn),
+            _sse(db, turn, include_debug=debug),
             media_type="text/event-stream",
             headers=_SSE_HEADERS,
         )
-    return _response(await complete_ask(db, turn))
+    return _response(await complete_ask(db, turn), include_debug=debug)
 
 
 def _wants_stream(request: Request, stream: bool) -> bool:
@@ -118,8 +123,8 @@ def _conversation(
     return row
 
 
-async def _sse(db: DbSession, turn: Turn) -> AsyncIterator[str]:
-    async for event, data in iter_events(db, turn):
+async def _sse(db: DbSession, turn: Turn, *, include_debug: bool) -> AsyncIterator[str]:
+    async for event, data in iter_events(db, turn, include_debug=include_debug):
         yield _format_sse(event, data)
 
 
@@ -128,7 +133,7 @@ def _format_sse(event: str, data: object) -> str:
     return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
-def _response(completed: CompletedAnswer) -> AskResponse:
+def _response(completed: CompletedAnswer, *, include_debug: bool) -> AskResponse:
     usage = None
     if completed.usage is not None:
         usage = TokenUsageRead(
@@ -149,6 +154,7 @@ def _response(completed: CompletedAnswer) -> AskResponse:
         model=completed.model,
         prompt_version=completed.prompt_version,
         retrieval_trace=RetrievalTraceRead.model_validate(completed.trace.as_dict()),
+        debug=DebugRead.model_validate(completed.debug) if include_debug else None,
     )
 
 

@@ -7,29 +7,41 @@ import { AssistantMessage } from "@/components/retrivo/message";
 import { RefusalCard, type ClosestPassage } from "@/components/retrivo/refusal-card";
 import { AnswerMarkdown } from "@/components/workspace/answer-markdown";
 import { Button } from "@/components/ui/button";
-import type { Citation, RetrievedSource } from "@/lib/api";
-import { formatCitationMeta, isRefusal } from "@/lib/source-format";
+import type { Citation, RefusalReason } from "@/lib/api";
+import { INSUFFICIENT_EVIDENCE, isRefusal } from "@/lib/source-format";
+
+const REFUSAL_COPY = INSUFFICIENT_EVIDENCE;
 
 export function CitedAnswer({
   text,
   citations,
-  closest = [],
+  passages = [],
   activeIndex = null,
   searching = false,
   failedMessage = null,
   refused = false,
+  refusalReason = null,
+  retracted = false,
+  developerMode = false,
   onSelect,
   onRegenerate,
+  onInspect,
+  onOpenPassage,
 }: {
   text: string;
   citations: Citation[];
-  closest?: RetrievedSource[];
+  passages?: ClosestPassage[];
   activeIndex?: number | null;
   searching?: boolean;
   failedMessage?: string | null;
   refused?: boolean;
+  refusalReason?: RefusalReason | null;
+  retracted?: boolean;
+  developerMode?: boolean;
   onSelect: (index: number) => void;
   onRegenerate?: () => void;
+  onInspect?: () => void;
+  onOpenPassage?: (id: string) => void;
 }) {
   const showRefusal = !searching && (refused || isRefusal(text));
 
@@ -41,7 +53,12 @@ export function CitedAnswer({
           Searching documents...
         </p>
       ) : showRefusal ? (
-        <RefusalCard passages={toPassages(closest)} />
+        <RefusalCard
+          passages={passages}
+          reason={refusalReason}
+          animate={retracted}
+          onOpenPassage={onOpenPassage}
+        />
       ) : text ? (
         <AssistantMessage>
           <div aria-live="polite" aria-atomic="false">
@@ -59,7 +76,12 @@ export function CitedAnswer({
 
       {!searching && (text || failedMessage) && (
         <div className="mt-2 flex gap-1">
-          {text && <CopyAnswer text={text} />}
+          {text && <CopyAnswer text={showRefusal ? REFUSAL_COPY : text} />}
+          {developerMode && onInspect && (
+            <Button type="button" variant="ghost" onClick={onInspect}>
+              Inspect
+            </Button>
+          )}
           {onRegenerate && (
             <Button type="button" variant="ghost" size="icon" aria-label="Regenerate answer" onClick={onRegenerate}>
               <RefreshCw aria-hidden />
@@ -87,10 +109,3 @@ function CopyAnswer({ text }: { text: string }) {
   );
 }
 
-function toPassages(chunks: RetrievedSource[]): ClosestPassage[] {
-  return chunks.slice(0, 3).map((chunk) => ({
-    document: chunk.document_name,
-    locator: formatCitationMeta(chunk),
-    excerpt: chunk.text.length > 280 ? `${chunk.text.slice(0, 280)}…` : chunk.text,
-  }));
-}

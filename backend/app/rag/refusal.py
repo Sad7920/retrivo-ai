@@ -49,10 +49,65 @@ _TRANSITIONS = frozenset(
 _FENCE_BLOCK = re.compile(r"```.*?```", re.DOTALL)
 _HEADING = re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+\S")
 _LEADING_LIST = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 _MARKER = re.compile(r"\[(\d+)\]")
 _CODE_PLACEHOLDER = re.compile(r"^@@CODE(\d+)@@$")
 _LIST_ONLY = re.compile(r"[-*+]|\d+")
+
+# Tokens whose period is not the end of a sentence. Compared without the
+# boundary period, lowercased. Dotted degrees stay here because "Ph" is not
+# a one-letter initial.
+_ABBREVIATIONS = frozenset(
+    {
+        "mr",
+        "mrs",
+        "ms",
+        "dr",
+        "prof",
+        "jr",
+        "sr",
+        "st",
+        "inc",
+        "ltd",
+        "co",
+        "corp",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "sept",
+        "oct",
+        "nov",
+        "dec",
+        "etc",
+        "vs",
+        "vol",
+        "fig",
+        "no",
+        "al",
+        "ph",
+        "b.s",
+        "m.s",
+        "b.a",
+        "m.a",
+        "b.e",
+        "m.e",
+        "ph.d",
+        "m.b.a",
+        "b.tech",
+        "m.tech",
+        "j.d",
+        "m.d",
+        "d.phil",
+        "u.s",
+        "u.k",
+        "u.s.a",
+        "e.u",
+    }
+)
 
 
 class CitationPolicy(enum.StrEnum):
@@ -326,7 +381,56 @@ def _factual_sentences(text: str) -> list[str]:
 
 
 def _split_sentences(text: str) -> list[str]:
-    return [part.strip() for part in _SENTENCE_SPLIT.split(text) if part.strip()]
+    """Split on sentence punctuation followed by a space.
+
+    A period stays inside the sentence when it belongs to an abbreviation, a
+    one-letter initial, or a decimal, and when the next word starts with a
+    lowercase letter. ``!`` and ``?`` still split.
+    """
+    parts: list[str] = []
+    start = 0
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in ".!?" and index + 1 < length and text[index + 1].isspace():
+            nxt = index + 1
+            while nxt < length and text[nxt].isspace():
+                nxt += 1
+            if char == "." and _period_stays(text, index, nxt):
+                index += 1
+                continue
+            piece = text[start : index + 1].strip()
+            if piece:
+                parts.append(piece)
+            start = nxt
+            index = nxt
+            continue
+        index += 1
+    tail = text[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _period_stays(text: str, index: int, nxt: int) -> bool:
+    """True when the period at ``index`` should not start a new sentence."""
+    if nxt >= len(text) or not text[nxt].isupper():
+        return True
+    if index > 0 and text[index - 1].isdigit() and text[nxt].isdigit():
+        return True
+    token = _token_before(text, index)
+    if token.lower() in _ABBREVIATIONS:
+        return True
+    parts = [part for part in token.split(".") if part]
+    return bool(parts) and all(len(part) == 1 and part.isalpha() for part in parts)
+
+
+def _token_before(text: str, index: int) -> str:
+    start = index
+    while start > 0 and not text[start - 1].isspace():
+        start -= 1
+    return text[start:index]
 
 
 def _is_ignored_sentence(sentence: str) -> bool:

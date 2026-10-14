@@ -86,6 +86,54 @@ class RetrievalTraceRead(BaseModel):
     llm_ms: int
 
 
+class DebugThresholdsRead(BaseModel):
+    """The knobs that decided this answer. `k` is the depth that was requested."""
+
+    refusal_min_score: float
+    citation_uncited_max_share: float
+    k: int
+    rerank: bool
+
+
+class DebugCandidateRead(BaseModel):
+    """One chunk's path through retrieval. Ranks are 1-based and null when that stage missed it."""
+
+    chunk_id: str
+    document_id: uuid.UUID
+    document_name: str
+    source_type: SourceType
+    page: int | None = None
+    page_end: int | None = None
+    heading: str | None = None
+    heading_path: list[str] = Field(default_factory=list)
+    paragraph_start: int
+    paragraph_end: int
+    snippet: str
+    text: str
+    source_uri: str | None = None
+    vector_rank: int | None = None
+    vector_score: float | None = None
+    bm25_rank: int | None = None
+    bm25_score: float | None = None
+    fused_rank: int | None = None
+    fused_score: float | None = None
+    rerank_rank: int | None = None
+    rerank_score: float | None = None
+    used_in_context: bool
+
+
+class DebugRead(BaseModel):
+    mode: RetrievalMode
+    timings: RetrievalTraceRead
+    candidates: list[DebugCandidateRead]
+    prompt_ref: str
+    model: str | None
+    token_usage: TokenUsageRead | None
+    status: AnswerStatus
+    refusal_reason: RefusalReason | None = None
+    thresholds: DebugThresholdsRead
+
+
 class AskResponse(BaseModel):
     conversation_id: uuid.UUID
     message_id: uuid.UUID
@@ -100,6 +148,9 @@ class AskResponse(BaseModel):
     model: str | None
     prompt_version: str
     retrieval_trace: RetrievalTraceRead
+    # Present only when the request asked for it. The owner-scoped message list
+    # always returns the stored copy.
+    debug: DebugRead | None = None
 
 
 class ConversationRead(BaseModel):
@@ -126,6 +177,7 @@ class MessageRead(BaseModel):
     retrieval_trace: RetrievalTraceRead | None = None
     prompt_ref: str | None = None
     prompt_hash: str | None = None
+    debug: DebugRead | None = None
     created_at: datetime
 
 
@@ -160,6 +212,7 @@ class DoneEvent(BaseModel):
     status: AnswerStatus
     refusal_reason: RefusalReason | None = None
     prompt_version: str
+    debug: DebugRead | None = None
 
 
 class ErrorEvent(BaseModel):

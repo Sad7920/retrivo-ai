@@ -171,6 +171,29 @@ def test_sentinel_and_citation_rules() -> None:
     assert review.triggered
 
 
+def test_abbreviations_and_initials_stay_in_the_cited_sentence() -> None:
+    valid = {1}
+    degree = "Earned a B.S. in Computer Science [1]."
+    review = assess_citations(degree, valid, max_share=0)
+    assert review.factual_count == 1
+    assert review.uncited_count == 0
+    assert review_generation(degree, valid, max_share=0, policy=CitationPolicy.REFUSE).status is (
+        AnswerStatus.ANSWERED
+    )
+
+    service = "Completed a Ph.D. in Physics and joined the U.S. Army [1]."
+    assert assess_citations(service, valid, max_share=0).factual_count == 1
+    initial = "J. Smith led the payments team [1]."
+    assert assess_citations(initial, valid, max_share=0).uncited_count == 0
+    dated = "Joined on Jan. 4. The team shipped the API [1]."
+    dated_review = assess_citations(dated, valid, max_share=0)
+    assert dated_review.factual_count == 2
+    assert dated_review.uncited_count == 1
+
+    decimal = "The rate rose by 3.5 percent [1]. Canberra is the capital."
+    assert assess_citations(decimal, valid, max_share=0).factual_count == 2
+
+
 def test_grounding_parser_fails_open_on_bad_json() -> None:
     parsed = parse_grounding(
         'Sure.\n```json\n{"supported": false, "unsupported_claims": ["x"]}\n```'

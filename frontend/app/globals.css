@@ -57,6 +57,13 @@
   /* Neutral fills shadcn primitives reach for (muted rows, secondary surfaces) */
   --neutral-tint: #f1f5f9;
 
+  /* Timings bar. Tonal slate steps; the re-rank stage uses primary instead. */
+  --timing-1: #e2e8f0;
+  --timing-2: #cbd5e1;
+  --timing-3: #94a3b8;
+  --timing-4: #64748b;
+  --timing-5: #475569;
+
   /* The single inverted band on the landing page. Fixed in both themes, which
      is why these are declared once and not repeated under .dark. */
   --inverted: #0b1220;
@@ -109,6 +116,12 @@
   --tooltip-fg: #0f172a;
 
   --neutral-tint: #1e293b;
+
+  --timing-1: #1e293b;
+  --timing-2: #334155;
+  --timing-3: #475569;
+  --timing-4: #64748b;
+  --timing-5: #94a3b8;
 
   /* Dark surfaces separate by lightness and border, not by shadow. */
   --elev-card: none;
@@ -164,6 +177,12 @@
   --color-inverted-foreground: var(--inverted-fg);
   --color-inverted-muted: var(--inverted-muted);
   --color-inverted-border: var(--inverted-border);
+
+  --color-timing-1: var(--timing-1);
+  --color-timing-2: var(--timing-2);
+  --color-timing-3: var(--timing-3);
+  --color-timing-4: var(--timing-4);
+  --color-timing-5: var(--timing-5);
 
   /* --- shadcn/ui aliases onto the same values -------------------------- */
   --color-card: var(--surface);
@@ -281,6 +300,20 @@
     outline: 2px solid var(--primary);
     outline-offset: 2px;
   }
+}
+
+/* Retract replaces streamed text with the refusal card. The resting opacity stays 1. */
+@keyframes refusal-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@utility refusal-in {
+  animation: refusal-in 240ms ease-out;
 }
 
 /* Frosted floating nav pill (landing page only). */

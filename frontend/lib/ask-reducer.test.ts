@@ -27,6 +27,10 @@ const empty: AssistantTurn = {
   searching: false,
   failedMessage: null,
   refused: false,
+  refusalReason: null,
+  debug: null,
+  retracted: false,
+  messageId: null,
 };
 
 describe("reduceAskEvent", () => {
@@ -64,7 +68,7 @@ describe("reduceAskEvent", () => {
   });
 
   it("leaves an answered turn untouched when the stream is done", () => {
-    const turn = { ...empty, content: "Done." };
+    const turn = { ...empty, content: "Done.", messageId: "m1" };
     const event = {
       event: "done" as const,
       data: {
@@ -91,7 +95,41 @@ describe("reduceAskEvent", () => {
     });
     expect(next.content).toBe("I don't have enough evidence in the provided documents to answer this.");
     expect(next.refused).toBe(true);
+    expect(next.refusalReason).toBe("citation_violation");
+    expect(next.retracted).toBe(true);
     expect(next.citations).toEqual([]);
     expect(next.closest).toEqual([chunk]);
+  });
+
+  it("stores a debug payload and marks a gate refusal when the stream is done", () => {
+    const debug = {
+      mode: "hybrid" as const,
+      timings: { embed_ms: 1, vector_ms: 1, bm25_ms: 1, fusion_ms: 1, rerank_ms: 0, llm_ms: 0 },
+      candidates: [],
+      prompt_ref: "answer@v1",
+      model: null,
+      token_usage: null,
+      status: "refused" as const,
+      refusal_reason: "no_relevant_evidence" as const,
+      thresholds: { refusal_min_score: 0.15, citation_uncited_max_share: 0, k: 5, rerank: false },
+    };
+    const next = reduceAskEvent(empty, {
+      event: "done",
+      data: {
+        conversation_id: "c1",
+        message_id: "m1",
+        latency_ms: 4,
+        usage: null,
+        model: null,
+        status: "refused",
+        refusal_reason: "no_relevant_evidence",
+        debug,
+      },
+    });
+    expect(next.refused).toBe(true);
+    expect(next.refusalReason).toBe("no_relevant_evidence");
+    expect(next.messageId).toBe("m1");
+    expect(next.debug).toBe(debug);
+    expect(next.retracted).toBe(false);
   });
 });

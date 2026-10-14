@@ -97,7 +97,7 @@ def _fuse(
     vector_by_id = {hit.chunk_id: hit for hit in vector_hits}
     bm25_by_id = {hit.chunk_id: hit for hit in bm25_hits}
     results: list[RetrievedChunk] = []
-    for chunk_id, score in fused[:limit]:
+    for rank, (chunk_id, score) in enumerate(fused[:limit], start=1):
         vector_hit = vector_by_id.get(chunk_id)
         bm25_hit = bm25_by_id.get(chunk_id)
         base = vector_hit or bm25_hit
@@ -113,6 +113,7 @@ def _fuse(
                 bm25_score=None if bm25_hit is None else bm25_hit.bm25_score,
                 bm25_rank=None if bm25_hit is None else bm25_hit.bm25_rank,
                 fused_score=score,
+                fused_rank=rank,
             )
         )
     return results

@@ -3,15 +3,19 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { useDeveloperMode } from "@/components/app/developer-mode";
 import { useWorkspace } from "@/components/app/workspace-context";
 import {
   errorMessage,
   isAbortError,
+  readDebug,
   type AskStreamEvent,
   type ChatMessage,
   type Citation,
+  type RefusalReason,
   type RetrievedSource,
   type WorkspaceDocument,
+  type AskDebug,
 } from "@/lib/api";
 import { reduceAskEvent } from "@/lib/ask-reducer";
 import { isRefusal } from "@/lib/source-format";
@@ -26,12 +30,17 @@ export type UiMessage = {
   searching: boolean;
   failedMessage: string | null;
   refused: boolean;
+  refusalReason: RefusalReason | null;
+  debug: AskDebug | null;
+  retracted: boolean;
+  messageId: string | null;
 };
 
 export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const getApi = useApi();
+  const developer = useDeveloperMode();
   const {
     documents,
     documentsLoading,
@@ -49,9 +58,11 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
   const [streaming, setStreaming] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<WorkspaceDocument | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [activeCitation, setActiveCitation] = useState<{ messageKey: string; index: number } | null>(
-    null
-  );
+  const [activeCitation, setActiveCitation] = useState<{
+    messageKey: string;
+    index: number;
+    citation: Citation | null;
+  } | null>(null);
 
   const scrollerRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -172,7 +183,18 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
       const api = await getApi();
       await api.askStream(
         workspaceId,
-        { question, conversation_id: conversationForRequest },
+        {
+          question,
+          conversation_id: conversationForRequest,
+          ...(developer.enabled
+            ? {
+                debug: true,
+                mode: developer.settings.mode,
+                rerank: developer.settings.rerank,
+                k: developer.settings.k,
+              }
+            : {}),
+        },
         (event) => {
           if (generation !== epoch.current) return;
           if (event.event === "retrieval") {
@@ -227,8 +249,37 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
   }
 
   function selectCitation(messageKey: string, index: number) {
-    setActiveCitation({ messageKey, index });
+    setActiveCitation({ messageKey, index, citation: null });
     return !window.matchMedia("(min-width: 1024px)").matches;
+  }
+
+  function selectChunk(messageKey: string, citation: Citation) {
+    setActiveCitation({ messageKey, index: citation.index, citation });
+    return !window.matchMedia("(min-width: 1024px)").matches;
+  }
+
+  async function ensureDebug(key: string) {
+    const current = messages.find((message) => message.key === key);
+    if (!current || current.debug || !conversationId) return;
+    try {
+      const api = await getApi();
+      const rows = await api.listMessages(conversationId);
+      setMessages((existing) =>
+        existing.map((message) => {
+          const row = rows.find((item) => item.id === message.messageId || item.id === message.key);
+          const debug = readDebug(row?.debug);
+          if (!row || !debug) return message;
+          return {
+            ...message,
+            debug,
+            refusalReason: message.refusalReason ?? row.refusal_reason,
+            refused: message.refused || row.status === "refused",
+          };
+        })
+      );
+    } catch (error) {
+      if (!isAbortError(error)) notify(errorMessage(error, "Could not load the retrieval trace."));
+    }
   }
 
   async function confirmDelete() {
@@ -271,6 +322,8 @@ export function useWorkspaceThread(workspaceId: string, workspaceName: string) {
     lastAssistantKey,
     send,
     selectCitation,
+    selectChunk,
+    ensureDebug,
   };
 }
 
@@ -284,10 +337,15 @@ function emptyMessage(key: string, role: UiMessage["role"], content: string): Ui
     searching: false,
     failedMessage: null,
     refused: false,
+    refusalReason: null,
+    debug: null,
+    retracted: false,
+    messageId: null,
   };
 }
 
 function toUi(message: ChatMessage): UiMessage {
+  const debug = readDebug(message.debug);
   return {
     key: message.id,
     role: message.role,
@@ -297,5 +355,9 @@ function toUi(message: ChatMessage): UiMessage {
     searching: false,
     failedMessage: null,
     refused: message.status === "refused" || isRefusal(message.content),
+    refusalReason: message.refusal_reason,
+    debug,
+    retracted: false,
+    messageId: message.id,
   };
 }

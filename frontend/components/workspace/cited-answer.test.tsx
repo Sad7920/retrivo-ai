@@ -57,6 +57,24 @@ describe("CitedAnswer", () => {
     expect(screen.queryByRole("button", { name: "Citation 1" })).not.toBeInTheDocument();
   });
 
+  it("replaces a streamed draft with the refusal card", () => {
+    render(
+      <TooltipProvider>
+        <CitedAnswer
+          text="Canberra is the capital."
+          citations={[rebate]}
+          refused
+          retracted
+          refusalReason="citation_violation"
+          onSelect={vi.fn()}
+        />
+      </TooltipProvider>
+    );
+    expect(screen.getByRole("status").className).toContain("refusal-in");
+    expect(screen.getByText(/draft answer cited/)).toBeVisible();
+    expect(screen.queryByText("Canberra is the capital.")).not.toBeInTheDocument();
+  });
+
   it("renders emphasis and lists instead of raw markdown", () => {
     renderAnswer("Open-sourced [1][2].\n\n* **Architecture:** grounded in the repo [1].");
     expect(screen.getByText("Architecture:").closest("strong")).not.toBeNull();

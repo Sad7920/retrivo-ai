@@ -2,16 +2,21 @@
 
 import { useState } from "react";
 
+import { useDeveloperMode } from "@/components/app/developer-mode";
 import { UserMessage } from "@/components/retrivo/message";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { CitedAnswer } from "@/components/workspace/cited-answer";
 import { Composer } from "@/components/workspace/composer";
 import { ConfirmDelete } from "@/components/workspace/confirm-delete";
+import { DebugPanel } from "@/components/workspace/debug-panel";
 import { ThreadEmpty, ThreadSkeleton } from "@/components/workspace/thread-states";
 import { UploadDialog } from "@/components/workspace/upload-dialog";
 import { useWorkspaceThread, type UiMessage } from "@/components/workspace/use-workspace-thread";
 import { WorkspacePanel, type PanelTab } from "@/components/workspace/workspace-panel";
+import type { Citation, DebugCandidate } from "@/lib/api";
+import { candidatePassage, candidateToCitation, closestCandidates, sourcePassage } from "@/lib/debug-candidate";
+import type { ClosestPassage } from "@/components/retrivo/refusal-card";
 
 export function WorkspaceView({
   workspaceId,
@@ -41,10 +46,15 @@ export function WorkspaceView({
     lastAssistantKey,
     send,
     selectCitation: markCitation,
+    selectChunk,
+    ensureDebug,
   } = useWorkspaceThread(workspaceId, workspaceName);
+  const { enabled: developerMode } = useDeveloperMode();
   const [tab, setTab] = useState<PanelTab>("documents");
   const [sheetOpen, setSheetOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [inspectKey, setInspectKey] = useState<string | null>(null);
+  const [heldInspect, setHeldInspect] = useState<UiMessage | null>(null);
 
   const showUploadEmpty =
     !documentsLoading && !messagesLoading && messages.length === 0 && !hasReady && !hasInflight;
@@ -58,10 +68,45 @@ export function WorkspaceView({
     if (openSheet) setSheetOpen(true);
   }
 
+  function showChunk(messageKey: string, citation: Citation) {
+    const openSheet = selectChunk(messageKey, citation);
+    setTab("sources");
+    if (openSheet) {
+      setInspectKey(null);
+      setSheetOpen(true);
+    }
+  }
+
+  function openCandidate(message: UiMessage, candidate: DebugCandidate) {
+    const existing = message.citations.find((item) => item.chunk_id === candidate.chunk_id);
+    showChunk(message.key, existing ?? candidateToCitation(candidate));
+  }
+
+  function openPassage(message: UiMessage, chunkId: string) {
+    const candidate = message.debug?.candidates.find((item) => item.chunk_id === chunkId);
+    if (candidate) {
+      openCandidate(message, candidate);
+      return;
+    }
+    const source = message.closest.find((item) => item.chunk_id === chunkId);
+    if (source) showChunk(message.key, source);
+  }
+
+  const inspected = messages.find((message) => message.key === inspectKey) ?? null;
+  if (inspected && inspected !== heldInspect) setHeldInspect(inspected);
+  const panelMessage = inspected ?? heldInspect;
+  const baseCitations = selected?.citations ?? [];
+  const preview =
+    activeCitation && activeCitation.messageKey === selected?.key ? activeCitation.citation : null;
+  const panelCitations =
+    preview && !baseCitations.some((item) => item.chunk_id === preview.chunk_id)
+      ? [preview, ...baseCitations]
+      : baseCitations;
+
   const panelProps = {
     tab,
     onTabChange: setTab,
-    citations: selected?.citations ?? [],
+    citations: panelCitations,
     activeIndex: activeCitation?.index ?? null,
     onSelect: (index: number) => {
       if (selected) selectCitation(selected.key, index);
@@ -107,9 +152,14 @@ export function WorkspaceView({
                 messages={messages}
                 activeCitation={activeCitation}
                 streaming={streaming}
+                developerMode={developerMode}
                 lastAssistantKey={lastAssistantKey}
                 onSelect={selectCitation}
                 onRegenerate={(question) => void send(question)}
+                onInspect={(key) => {
+                  void ensureDebug(key).then(() => setInspectKey(key));
+                }}
+                onOpenPassage={openPassage}
               />
             )}
           </div>
@@ -132,6 +182,31 @@ export function WorkspaceView({
       <aside className="hidden h-full w-[380px] shrink-0 border-l border-border lg:block">
         <WorkspacePanel {...panelProps} />
       </aside>
+
+      <Sheet
+        open={inspectKey !== null}
+        onOpenChange={(open) => {
+          if (!open) setInspectKey(null);
+        }}
+      >
+        <SheetContent
+          side="right"
+          className="w-full bg-surface p-0 data-[side=right]:lg:right-[380px]! sm:max-w-none sm:w-[min(100%,720px)] lg:w-[min(100%-380px,760px)]"
+        >
+          <SheetHeader className="border-b border-border pr-12">
+            <SheetTitle>Retrieval</SheetTitle>
+            <SheetDescription>How this answer was retrieved.</SheetDescription>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <DebugPanel
+              debug={panelMessage?.debug ?? null}
+              onOpenCandidate={(candidate) => {
+                if (panelMessage) openCandidate(panelMessage, candidate);
+              }}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="right" className="w-[min(100%,380px)] bg-surface p-0 sm:max-w-[380px]">
@@ -174,16 +249,22 @@ function ThreadMessages({
   messages,
   activeCitation,
   streaming,
+  developerMode,
   lastAssistantKey,
   onSelect,
   onRegenerate,
+  onInspect,
+  onOpenPassage,
 }: {
   messages: UiMessage[];
   activeCitation: { messageKey: string; index: number } | null;
   streaming: boolean;
+  developerMode: boolean;
   lastAssistantKey: string | undefined;
   onSelect: (messageKey: string, index: number) => void;
   onRegenerate: (question: string) => void;
+  onInspect: (messageKey: string) => void;
+  onOpenPassage: (message: UiMessage, chunkId: string) => void;
 }) {
   return (
     <div className="flex flex-col gap-6">
@@ -198,11 +279,16 @@ function ThreadMessages({
             key={message.key}
             text={message.content}
             citations={message.citations}
-            closest={message.closest}
+            passages={passagesFor(message)}
             activeIndex={activeCitation?.messageKey === message.key ? activeCitation.index : null}
             searching={message.searching}
             failedMessage={message.failedMessage}
             refused={message.refused}
+            refusalReason={message.refusalReason}
+            retracted={message.retracted}
+            developerMode={developerMode}
+            onInspect={() => onInspect(message.key)}
+            onOpenPassage={(id) => onOpenPassage(message, id)}
             onSelect={(index) => onSelect(message.key, index)}
             onRegenerate={
               message.key === lastAssistantKey && !streaming
@@ -217,4 +303,11 @@ function ThreadMessages({
       )}
     </div>
   );
+}
+
+function passagesFor(message: UiMessage): ClosestPassage[] {
+  if (message.debug && message.debug.candidates.length > 0) {
+    return closestCandidates(message.debug).map(candidatePassage);
+  }
+  return message.closest.slice(0, 3).map(sourcePassage);
 }

@@ -12,16 +12,19 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M2.4.** Workspaces, Clerk auth, document ingestion, local
+**Status: milestone M2.5.** Workspaces, Clerk auth, document ingestion, local
 semantic search, a cross-encoder re-rank, a cited answer, and the workspace UI.
 Prompt text lives in `/prompts` as versioned YAML. Each assistant message
-records which version produced it.
+records which version produced it, and stores the retrieval trace so it can be
+inspected later.
 Upload a PDF or Markdown file, or a public URL, from `/app/w/{id}`. Parsing and
 embedding run in the background: the document moves to `ready` once its chunks are in Postgres and
 Chroma. Asking a question streams the answer over server-sent events; each
 `[n]` marker is a citation chip that opens the supporting chunk. A question the
-documents do not support is answered with "I do not have enough evidence to
-answer that."
+documents do not support is the amber card "I don't have enough evidence in the
+provided documents to answer this." Settings in the sidebar turn on developer
+mode, which remembers a retrieval mode, re-rank, and depth, and adds Inspect
+on each answer.
 
 ---
 
@@ -127,8 +130,8 @@ npm run dev
 ```bash
 # Backend
 cd backend
-uv run alembic upgrade head   # includes the message prompt ref and hash
-uv run pytest          # 189 tests; the live Gemini test is skipped
+uv run alembic upgrade head   # includes the message prompt ref, hash, and debug payload
+uv run pytest          # 192 tests; the live Gemini test is skipped
 # uv run pytest -m "not slow"  # skips the tests that load the real embedding model
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
@@ -138,16 +141,19 @@ uv run ruff format --check .
 cd frontend
 npm run lint
 npm run build          # includes the TypeScript check
-npm test               # Vitest: citations, chips, source panel, composer, stream reducer
+npm test               # Vitest: citations, chips, refusal card, debug table, stream reducer
 npm run test:e2e       # Playwright smoke: landing page and the sign-in redirect
 ```
 
 The Playwright run needs a Chromium binary the first time:
 `npx playwright install chromium`. It does not sign in. The workspace itself
 is exercised by hand: upload a PDF, a Markdown file, and a URL, wait until
-each badge says Ready, ask a question, and open a citation. Refreshing the
-page keeps the conversation, because it is stored on the API and selected
-with `?c=`.
+each badge says Ready, ask a question, and open a citation. Turn on developer
+mode in Settings, ask again, and open Inspect: the timings bar and the
+candidate table should still be there after a refresh. A question the
+documents cannot answer shows the amber card, including when a later check
+replaces text that already streamed. Refreshing the page keeps the
+conversation, because it is stored on the API and selected with `?c=`.
 
 ---
 
@@ -168,7 +174,7 @@ with `?c=`.
 | GET | `/documents/{id}/blocks` | required | Parsed blocks; `limit` and `offset` |
 | DELETE | `/documents/{id}` | required | Also deletes the document's vectors. 404 if not yours |
 | GET | `/workspaces/{id}/search` | required | Debug search. `q` is required, `k` defaults to 5 (max 20), `mode` is `vector`, `bm25`, or `hybrid` (default). `rerank` is optional |
-| POST | `/workspaces/{id}/ask` | required | `{question, conversation_id?, k?, mode?, rerank?}`. `mode` is `vector`, `bm25`, or `hybrid` (default). JSON, or SSE with `?stream=true` or `Accept: text/event-stream` |
+| POST | `/workspaces/{id}/ask` | required | `{question, conversation_id?, k?, mode?, rerank?}`. `mode` is `vector`, `bm25`, or `hybrid` (default). JSON, or SSE with `?stream=true` or `Accept: text/event-stream`. `?debug=true` adds the retrieval trace to the response |
 | GET | `/workspaces/{id}/conversations` | required | Newest first. 404 if the workspace is not yours |
 | GET | `/conversations/{id}/messages` | required | Oldest first. 404 if the conversation is not yours |
 | DELETE | `/conversations/{id}` | required | 404 if it is not yours |
@@ -259,6 +265,16 @@ The JSON body and the `done` event also include `prompt_version` (`v1`). The
 assistant message stores `prompt_ref` (`answer@v1`) and `prompt_hash` (sha256 of
 that prompt file). User messages leave both null.
 
+Every assistant message also stores `debug`: the retrieval mode, stage timings
+in milliseconds, one row per candidate (vector, BM25, fused, and re-rank rank
+and score, plus `used_in_context`), `prompt_ref`, model, token usage, status,
+refusal reason, and the thresholds that applied (`refusal_min_score`,
+`citation_uncited_max_share`, `k`, and whether re-rank ran). `?debug=true` on
+`/ask` puts that object on the JSON body and on the `done` event. Without the
+flag those fields are null. `GET /conversations/{id}/messages` always returns
+the stored copy. User messages leave `debug` null. A workspace you do not own
+is still 404, including when `debug=true`.
+
 ### Prompt versions
 
 Prompt text lives in `/prompts`, one version per file. The loader finds that
@@ -319,7 +335,7 @@ curl -sS -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/ask" \
 Streaming ask (`curl -N` prints each event as it arrives):
 
 ```bash
-curl -N -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/ask?stream=true" \
+curl -N -X POST "http://localhost:8000/workspaces/WORKSPACE_ID/ask?stream=true&debug=true" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"question":"What is the solar rebate?"}'

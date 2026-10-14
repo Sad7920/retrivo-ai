@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from app import llm as llm_api
+from app.api.debug_payload import build_debug
 from app.core.config import get_settings
 from app.db.models import Chunk, Conversation, Document, Message, MessageRole
 from app.llm.types import ChatMessage, LLMError, LLMResult, LLMUsage, add_usage
@@ -47,6 +48,7 @@ from app.schemas.ask import (
     SSE_RETRACT,
     SSE_RETRIEVAL,
     SSE_TOKEN,
+    DebugRead,
     DoneEvent,
     RetractEvent,
     RetrievalTraceRead,
@@ -59,19 +61,26 @@ logger = logging.getLogger(__name__)
 _MESSAGE_ORDER_GAP = timedelta(milliseconds=1)
 
 
+def _rows_by_id(
+    db: Session, workspace_id: uuid.UUID, ids: list[str]
+) -> dict[str, tuple[Chunk, Document]]:
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(Chunk, Document)
+        .join(Document, Document.id == Chunk.document_id)
+        .where(Chunk.workspace_id == workspace_id, Chunk.id.in_(ids))
+    ).all()
+    return {chunk.id: (chunk, document) for chunk, document in rows}
+
+
 def load_sources(
     db: Session, workspace_id: uuid.UUID, hits: list[RetrievedChunk]
 ) -> list[SourceChunk]:
     """Attach Postgres metadata. Hits with no chunk row are dropped."""
     if not hits:
         return []
-    ids = [hit.chunk_id for hit in hits]
-    rows = db.execute(
-        select(Chunk, Document)
-        .join(Document, Document.id == Chunk.document_id)
-        .where(Chunk.workspace_id == workspace_id, Chunk.id.in_(ids))
-    ).all()
-    by_id = {chunk.id: (chunk, document) for chunk, document in rows}
+    by_id = _rows_by_id(db, workspace_id, [hit.chunk_id for hit in hits])
     sources: list[SourceChunk] = []
     for hit in hits:
         pair = by_id.get(hit.chunk_id)
@@ -139,6 +148,7 @@ async def prepare_turn(
     retrieved = await asyncio.to_thread(execute, workspace_id, standalone, k, mode, bm25, rerank)
     sources = load_sources(db, workspace_id, retrieved.chunks)
     prompt, rendered = rag_answer.render_answer(standalone, sources)
+    candidates = list(retrieved.candidates) if retrieved.candidates else list(retrieved.chunks)
     return Turn(
         workspace_id=workspace_id,
         conversation=conversation,
@@ -154,6 +164,10 @@ async def prepare_turn(
         prompt_version=prompt.version,
         temperature=rendered.model_params.temperature,
         max_output_tokens=rendered.model_params.max_output_tokens,
+        mode=mode,
+        k=k,
+        reranked=retrieved.reranked,
+        candidates=candidates,
     )
 
 
@@ -182,7 +196,9 @@ async def complete_ask(db: Session, turn: Turn) -> CompletedAnswer:
     )
 
 
-async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[str, object]]]:
+async def iter_events(
+    db: Session, turn: Turn, *, include_debug: bool = False
+) -> AsyncIterator[tuple[str, dict[str, object]]]:
     """SSE payloads: retrieval, token, retract, citations, done. Errors are an `error` event.
 
     ``retract`` is sent only after tokens, when a check that runs once generation
@@ -195,7 +211,7 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
         saved = _save_refusal(db, turn, gate)
         yield (SSE_TOKEN, {"text": saved.answer})
         yield (SSE_CITATIONS, {"citations": []})
-        yield (SSE_DONE, _done_payload(saved))
+        yield (SSE_DONE, _done_payload(saved, include_debug=include_debug))
         return
 
     citation_filter = CitationFilter({source.index for source in turn.sources})
@@ -254,7 +270,7 @@ async def iter_events(db: Session, turn: Turn) -> AsyncIterator[tuple[str, dict[
     if saved.answer != streamed.strip():
         yield (SSE_RETRACT, _retract_payload(saved))
     yield (SSE_CITATIONS, {"citations": [citation_dict(source) for source in saved.citations]})
-    yield (SSE_DONE, _done_payload(saved))
+    yield (SSE_DONE, _done_payload(saved, include_debug=include_debug))
 
 
 def _generate(
@@ -374,6 +390,25 @@ def _save(
     refusal_reason: RefusalReason | None,
 ) -> CompletedAnswer:
     latency_ms = int((time.perf_counter() - turn.started) * 1000)
+    settings = get_settings()
+    debug = build_debug(
+        mode=turn.mode,
+        trace=turn.trace,
+        candidates=turn.candidates,
+        rows=_rows_by_id(db, turn.workspace_id, [item.chunk_id for item in turn.candidates]),
+        context_ids={source.chunk_id for source in turn.sources},
+        model_called=model is not None,
+        prompt_ref=turn.prompt_ref,
+        model=model,
+        usage=usage,
+        status=status,
+        refusal_reason=refusal_reason,
+        k=turn.k,
+        reranked=turn.reranked,
+        refusal_min_score=settings.refusal_min_score,
+        citation_uncited_max_share=settings.citation_uncited_max_share,
+    )
+    debug_row = debug.model_dump(mode="json")
     conversation = turn.conversation
     now = datetime.now(UTC)
     if object_session(conversation) is None:
@@ -400,6 +435,7 @@ def _save(
         refusal_reason=refusal_reason,
         prompt_ref=turn.prompt_ref,
         prompt_hash=turn.prompt_hash,
+        debug=debug_row,
         created_at=now + _MESSAGE_ORDER_GAP,
     )
     db.add_all([user, assistant])
@@ -421,7 +457,7 @@ def _save(
             "citations": len(citations),
             "layer": _decision_layer(refusal_reason),
             "top_rerank_score": turn.sources[0].rerank_score if turn.sources else None,
-            "refusal_min_score": get_settings().refusal_min_score,
+            "refusal_min_score": settings.refusal_min_score,
             **turn.trace.as_dict(),
         },
     )
@@ -441,6 +477,7 @@ def _save(
         refusal_reason=refusal_reason,
         closest_sources=closest,
         prompt_version=turn.prompt_version,
+        debug=debug_row,
     )
 
 
@@ -479,7 +516,7 @@ def _retract_payload(saved: CompletedAnswer) -> dict[str, object]:
     )
 
 
-def _done_payload(saved: CompletedAnswer) -> dict[str, object]:
+def _done_payload(saved: CompletedAnswer, *, include_debug: bool) -> dict[str, object]:
     return DoneEvent(
         conversation_id=saved.conversation_id,
         message_id=saved.message_id,
@@ -490,6 +527,7 @@ def _done_payload(saved: CompletedAnswer) -> dict[str, object]:
         status=saved.status,
         refusal_reason=saved.refusal_reason,
         prompt_version=saved.prompt_version,
+        debug=DebugRead.model_validate(saved.debug) if include_debug else None,
     ).model_dump(mode="json")
 
 

@@ -75,7 +75,7 @@ def execute(
     many chunks to keep after that step.
     """
     if k < 1 or not query.strip():
-        return RetrievalResult(chunks=[], trace=RetrievalTrace())
+        return RetrievalResult(chunks=[], trace=RetrievalTrace(), candidates=[])
     vector = VectorRetriever(workspace_id)
     if mode is RetrievalMode.VECTOR:
         return _timed_stage(workspace_id, mode, vector, lambda: vector.retrieve(query, k), "vector")
@@ -98,22 +98,26 @@ def execute(
     )
     hits = hybrid.retrieve(query, pool)
     trace = hybrid.trace
-    if use_rerank:
-        candidates = len(hits)
-        hits, rerank_ms = rerank_chunks(query, hits, k, workspace_id=workspace_id)
-        trace = replace(trace, rerank_ms=rerank_ms)
-        logger.info(
-            "rerank stage finished",
-            extra={
-                "workspace_id": str(workspace_id),
-                "model": settings.rerank_model,
-                "candidates": candidates,
-                "hits": len(hits),
-                "rerank_ms": rerank_ms,
-                "fallback": bool(hits) and hits[0].rerank_score is None,
-            },
-        )
-    return RetrievalResult(chunks=hits, trace=trace)
+    if not use_rerank:
+        return RetrievalResult(chunks=hits, trace=trace, candidates=list(hits), reranked=False)
+    # Score the whole pool, then keep `k` for the prompt. The rest stay on
+    # `candidates` so a debug trace can show a chunk that never entered the answer.
+    pool_size = len(hits)
+    ranked, rerank_ms = rerank_chunks(query, hits, pool_size, workspace_id=workspace_id)
+    context = ranked[:k]
+    trace = replace(trace, rerank_ms=rerank_ms)
+    logger.info(
+        "rerank stage finished",
+        extra={
+            "workspace_id": str(workspace_id),
+            "model": settings.rerank_model,
+            "candidates": pool_size,
+            "hits": len(context),
+            "rerank_ms": rerank_ms,
+            "fallback": bool(context) and context[0].rerank_score is None,
+        },
+    )
+    return RetrievalResult(chunks=context, trace=trace, candidates=ranked, reranked=True)
 
 
 def _timed_stage(
@@ -144,7 +148,7 @@ def _timed_stage(
             "bm25_ms": trace.bm25_ms,
         },
     )
-    return RetrievalResult(chunks=hits, trace=trace)
+    return RetrievalResult(chunks=hits, trace=trace, candidates=list(hits), reranked=False)
 
 
 def retrieve_workspace(

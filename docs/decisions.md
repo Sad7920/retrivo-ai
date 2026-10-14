@@ -305,3 +305,27 @@ The assistant message stores that ref and hash, including when a refusal never c
 
 **Decision.** Render with `SandboxedEnvironment` and `StrictUndefined`. User text stays a template variable. `RenderedPrompt` carries `ref` and `content_hash` beside the messages and `model_params`. Startup logs each active ref and hash, and logs a warning when `PROMPT_OVERRIDES` selects a file. The hash algorithm stays sha256 of the file bytes. `SENTINEL` and the refusal sentence stay in `app/rag/prompts.py`, because the checker compares against those constants.
 
+---
+
+## 2026-10-14 — M2.5: Store the retrieval trace, and return it only when asked
+
+**Context.** An engineer needs to see how a chunk moved from vector search through BM25, fusion, and re-rank, and a refusal has to stay a calm card after a refresh. The live `done` event already had stage timings. Closest passages were only on the JSON body of that request.
+
+**Decision.** Every assistant message stores a `debug` JSON object. `/ask` and the SSE `done` event include it only when the request passes `debug=true`. The message list always returns the stored copy, because that route is already limited to the owner; a stranger's ask is 404 before any payload is built. User messages leave the column null. `used_in_context` is true only when the model was called and the chunk was in the prompt. A gate refusal therefore marks every candidate false.
+
+Fusion writes a 1-based `fused_rank` onto each returned hit so a later re-rank, which replaces the list, does not drop it. The re-ranker scores the whole fused pool. `chunks` stays the top `k` that go into the prompt. `candidates` on the retrieval result is that full pool, with or without re-rank scores. Thresholds stored with the trace are `refusal_min_score`, `citation_uncited_max_share`, the requested `k`, and whether re-rank was attempted. Each candidate also keeps the chunk text, a 180-character snippet, and the document fields the source panel needs, so a row can be opened after a refresh. The extra fields are there so the panel does not need a second fetch.
+
+The client remembers developer mode and the retrieval settings (`mode`, `rerank`, `k`) in localStorage. Those settings are sent only while developer mode is on. A refreshed refusal uses the stored candidates for "Closest passages found", the top three in the default rank order.
+
+**Cost.** The debug object duplicates chunk text that Postgres already stores. Turning developer mode off does not stop the server from writing the column; it only stops the ask response from including it. A vector or BM25 ask has null fused and re-rank ranks, because those stages did not run.
+
+---
+
+## 2026-10-14 — Citation check keeps abbreviations inside the sentence
+
+**Context.** A period followed by a space was always a new sentence. `B.S. in Computer Science [1].` became an uncited fragment `B.S.` plus a cited remainder, and `CITATION_UNCITED_MAX_SHARE=0` then withdrew the whole draft after it had already streamed.
+
+**Decision.** `_split_sentences` leaves a period in place when the next word starts with a lowercase letter, when the token is a one-letter initial or a dotted initialism (`B.S.`, `U.S.`, `e.g.`), when it is in a short abbreviation list (`Ph.D.`, `Jan.`, `Inc.`, `Dr.`), or when digits sit on both sides. `!` and `?` still split. The product defaults stay `CITATION_POLICY=refuse` and `CITATION_UNCITED_MAX_SHARE=0`. A local `.env` can set `strip` and `0.5` so a partly cited answer is kept or trimmed instead of replaced by the refusal card.
+
+The same local file sets `REFUSAL_MIN_SCORE=0.05`. `cross-encoder/ms-marco-MiniLM-L-6-v2` scored a resume passage that contains the employer at 0.12 for the question as asked, and about 0.99 only after a rewrite inserted the person's name from an earlier answer. The product default stays 0.15. The cutoff applies only to the top score: passages below the top k never reach the model either way. 0.05 lets that 0.12 passage through and still refuses when the best score is near 0.
+
