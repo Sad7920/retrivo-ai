@@ -295,5 +295,13 @@ Every refusal stores and returns the same sentence: "I don't have enough evidenc
 
 The assistant message stores that ref and hash, including when a refusal never calls the model, because the answer prompt was still the one selected. User messages leave both columns null. `/ask` and the SSE `done` event return `prompt_version` as the version token (`v1`), not the full ref. The rewrite and grounding prompts are not stored on the message. `SENTINEL` and the refusal sentence stay in Python: the checker compares against them, and the answer file contains the same sentinel word. History clipping for the rewrite stays in Python; the user template only formats the lines.
 
-**Cost.** The sentinel word is written in two places. A prompt that is not the active version is not checked until something selects it. The hash changes when the file's bytes change, including a changelog edit that does not change the instructions.
+**Cost.** The sentinel word is written in two places. A prompt that is not the active version is not checked until something selects it. The hash changes when the file's bytes change, including a changelog edit that does not change the instructions. A checkout that rewrites newlines (CRLF versus LF) also changes the hash, because the digest is the raw file bytes.
+
+---
+
+## 2026-10-14 — M2.4 cleanup: sandbox the template environment
+
+**Context.** The loader compiled prompt files with Jinja's default environment. A prompt file is trusted repo content, but the templates interpolate user questions and chunk text, and Jinja attribute lookup can walk out of a plain environment into Python objects.
+
+**Decision.** Render with `SandboxedEnvironment` and `StrictUndefined`. User text stays a template variable. `RenderedPrompt` carries `ref` and `content_hash` beside the messages and `model_params`. Startup logs each active ref and hash, and logs a warning when `PROMPT_OVERRIDES` selects a file. The hash algorithm stays sha256 of the file bytes. `SENTINEL` and the refusal sentence stay in `app/rag/prompts.py`, because the checker compares against those constants.
 

@@ -7,31 +7,52 @@ Active versions come from manifest.yaml. PROMPT_OVERRIDES replaces entries
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
-from jinja2 import Environment, StrictUndefined, Template, TemplateSyntaxError, UndefinedError, meta
+from jinja2 import StrictUndefined, Template, TemplateSyntaxError, UndefinedError, meta
+from jinja2.exceptions import SecurityError
+from jinja2.sandbox import SandboxedEnvironment
 from pydantic import ValidationError
 
-from app.core.config import get_settings
+from app.core.config import PROMPT_OVERRIDES_ENV, get_settings
 from app.llm.types import ChatMessage
 from app.prompts.errors import PromptError
-from app.prompts.models import PROMPT_ID_PATTERN, PROMPT_VERSION_PATTERN, ModelParams, PromptFile
+from app.prompts.models import (
+    CONTENT_HASH_ALGORITHM,
+    MANIFEST_FILENAME,
+    OVERRIDE_EXAMPLE,
+    OVERRIDE_LIST_SEPARATOR,
+    OVERRIDE_PAIR_SEPARATOR,
+    PROMPT_ID_PATTERN,
+    PROMPT_REF_SEPARATOR,
+    PROMPT_VERSION_PATTERN,
+    PROMPTS_DIR_NAME,
+    ModelParams,
+    PromptFile,
+    PromptManifest,
+)
+
+logger = logging.getLogger(__name__)
 
 # keep_trailing_newline preserves the final newline of a user template.
 # Jinja otherwise strips one, which would change the migrated messages.
-_ENV = Environment(undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True)
+# SandboxedEnvironment blocks attribute traversal out of the template into Python.
+_ENV = SandboxedEnvironment(undefined=StrictUndefined, autoescape=False, keep_trailing_newline=True)
 _CACHE: dict[Path, Prompt] = {}
 
 
 @dataclass(frozen=True)
 class RenderedPrompt:
-    """Messages and sampling settings for one model call."""
+    """Messages, sampling settings, and the file that produced them."""
 
     messages: list[ChatMessage]
     model_params: ModelParams
+    ref: str
+    content_hash: str
 
 
 @dataclass(frozen=True)
@@ -63,7 +84,7 @@ class Prompt:
         try:
             system = self._system.render(**variables)
             user = self._user.render(**variables)
-        except UndefinedError as exc:
+        except (UndefinedError, SecurityError) as exc:
             raise PromptError(f"{self.ref} render failed: {exc}") from exc
         return RenderedPrompt(
             messages=[
@@ -71,12 +92,18 @@ class Prompt:
                 ChatMessage(role="user", content=user),
             ],
             model_params=self.model_params,
+            ref=self.ref,
+            content_hash=self.content_hash,
         )
 
 
 def prompts_dir() -> Path:
-    """Repo-level /prompts. This file lives at backend/app/prompts/loader.py."""
-    return Path(__file__).resolve().parents[3] / "prompts"
+    """Directory of versioned YAML prompts.
+
+    Resolved from this file (`backend/app/prompts/loader.py`), not the process
+    working directory. In the repo that directory is `<repo>/prompts`.
+    """
+    return Path(__file__).resolve().parents[3] / PROMPTS_DIR_NAME
 
 
 def get_prompt(prompt_id: str, version: str | None = None, *, root: Path | None = None) -> Prompt:
@@ -90,10 +117,7 @@ def get_prompt(prompt_id: str, version: str | None = None, *, root: Path | None 
     else:
         _check_id(prompt_id)
         _check_version(version)
-    path = directory / f"{prompt_id}.{version}.yaml"
-    if not path.is_file():
-        raise PromptError(f"Prompt {prompt_id}@{version} is missing: {path.name} does not exist.")
-    return load_prompt_file(path)
+    return load_prompt_file(resolve_prompt_path(directory, prompt_id, version))
 
 
 def validate_active_prompts(root: Path | None = None) -> None:
@@ -108,8 +132,11 @@ def validate_active_prompts(root: Path | None = None) -> None:
 def boot_prompts() -> None:
     """Load the active prompts. A bad file stops the process before it serves."""
     try:
-        validate_active_prompts()
+        directory = prompts_dir()
+        validate_active_prompts(directory)
+        _log_active_prompts(directory)
     except PromptError as exc:
+        logger.error("prompt validation failed", extra={"error": str(exc)})
         raise RuntimeError(f"Refusing to start: {exc}") from exc
 
 
@@ -120,7 +147,7 @@ def load_prompt_file(path: Path) -> Prompt:
         data = path.read_bytes()
     except OSError as exc:
         raise PromptError(f"Prompt file could not be read: {path.name}.") from exc
-    digest = hashlib.sha256(data).hexdigest()
+    digest = _content_hash(data)
     cached = _CACHE.get(path)
     if cached is not None and cached.content_hash == digest:
         return cached
@@ -132,17 +159,17 @@ def load_prompt_file(path: Path) -> Prompt:
 def resolved_versions(root: Path | None = None) -> dict[str, str]:
     """Manifest versions with PROMPT_OVERRIDES applied."""
     directory = root or prompts_dir()
-    manifest = load_manifest(directory)
+    manifest = load_manifest(directory).versions
     overrides = parse_overrides(get_settings().prompt_overrides)
     unknown = sorted(set(overrides) - set(manifest))
     if unknown:
         names = ", ".join(unknown)
-        raise PromptError(f"PROMPT_OVERRIDES names unknown prompt(s): {names}.")
+        raise PromptError(f"{PROMPT_OVERRIDES_ENV} names unknown prompt(s): {names}.")
     return {prompt_id: overrides.get(prompt_id, version) for prompt_id, version in manifest.items()}
 
 
-def load_manifest(directory: Path) -> dict[str, str]:
-    path = directory / "manifest.yaml"
+def load_manifest(directory: Path) -> PromptManifest:
+    path = directory / MANIFEST_FILENAME
     if not path.is_file():
         raise PromptError(f"Prompt manifest is missing: {path.name} does not exist.")
     try:
@@ -155,10 +182,12 @@ def load_manifest(directory: Path) -> dict[str, str]:
     for key, value in raw.items():
         if not isinstance(key, str) or not isinstance(value, str):
             raise PromptError(f"{path.name} must map prompt ids to versions.")
-        _check_id(key)
-        _check_version(value)
         manifest[key] = value
-    return manifest
+    try:
+        return PromptManifest(versions=manifest)
+    except ValidationError as exc:
+        message = str(exc.errors()[0]["msg"]).removeprefix("Value error, ")
+        raise PromptError(message) from exc
 
 
 def parse_overrides(raw: str) -> dict[str, str]:
@@ -167,17 +196,21 @@ def parse_overrides(raw: str) -> dict[str, str]:
     if not text:
         return {}
     found: dict[str, str] = {}
-    for part in text.split(","):
+    for part in text.split(OVERRIDE_LIST_SEPARATOR):
         piece = part.strip()
-        if "=" not in piece:
-            raise PromptError(f"PROMPT_OVERRIDES entry {piece!r} must look like answer=v2.")
-        prompt_id, version = (item.strip() for item in piece.split("=", 1))
+        if OVERRIDE_PAIR_SEPARATOR not in piece:
+            raise PromptError(
+                f"{PROMPT_OVERRIDES_ENV} entry {piece!r} must look like {OVERRIDE_EXAMPLE}."
+            )
+        prompt_id, version = (item.strip() for item in piece.split(OVERRIDE_PAIR_SEPARATOR, 1))
         if not prompt_id or not version:
-            raise PromptError(f"PROMPT_OVERRIDES entry {piece!r} must look like answer=v2.")
+            raise PromptError(
+                f"{PROMPT_OVERRIDES_ENV} entry {piece!r} must look like {OVERRIDE_EXAMPLE}."
+            )
         _check_id(prompt_id)
         _check_version(version)
         if prompt_id in found:
-            raise PromptError(f"PROMPT_OVERRIDES repeats '{prompt_id}'.")
+            raise PromptError(f"{PROMPT_OVERRIDES_ENV} repeats '{prompt_id}'.")
         found[prompt_id] = version
     return found
 
@@ -186,6 +219,15 @@ def prompt_path(directory: Path, prompt_id: str, version: str) -> Path:
     _check_id(prompt_id)
     _check_version(version)
     return directory / f"{prompt_id}.{version}.yaml"
+
+
+def resolve_prompt_path(directory: Path, prompt_id: str, version: str) -> Path:
+    """Path of one version. Missing files fail with the filename in the message."""
+    path = prompt_path(directory, prompt_id, version)
+    if not path.is_file():
+        ref = f"{prompt_id}{PROMPT_REF_SEPARATOR}{version}"
+        raise PromptError(f"Prompt {ref} is missing: {path.name} does not exist.")
+    return path
 
 
 def _build(path: Path, data: bytes, digest: str) -> Prompt:
@@ -216,7 +258,7 @@ def _build(path: Path, data: bytes, digest: str) -> Prompt:
         id=spec.id,
         version=spec.version,
         description=spec.description,
-        ref=f"{spec.id}@{spec.version}",
+        ref=f"{spec.id}{PROMPT_REF_SEPARATOR}{spec.version}",
         content_hash=digest,
         model_params=spec.model_params,
         variables=tuple(spec.variables),
@@ -258,6 +300,23 @@ def _filename_ids(path: Path) -> tuple[str, str]:
     _check_id(prompt_id)
     _check_version(version)
     return prompt_id, version
+
+
+def _log_active_prompts(directory: Path) -> None:
+    """Log each active ref and hash once. Overrides are a warning."""
+    overrides = parse_overrides(get_settings().prompt_overrides)
+    for prompt_id, version in resolved_versions(directory).items():
+        prompt = get_prompt(prompt_id, version, root=directory)
+        extra = {"prompt_ref": prompt.ref, "prompt_hash": prompt.content_hash}
+        if prompt_id in overrides:
+            logger.warning("prompt override active", extra=extra)
+        else:
+            logger.info("active prompt", extra=extra)
+
+
+def _content_hash(data: bytes) -> str:
+    """sha256 of the file's exact bytes, including newlines."""
+    return hashlib.new(CONTENT_HASH_ALGORITHM, data).hexdigest()
 
 
 def _check_id(value: str) -> None:

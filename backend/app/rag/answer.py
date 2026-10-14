@@ -9,6 +9,7 @@ from app import llm as llm_api
 from app.db.models import Conversation, Message, MessageRole
 from app.llm.types import ChatMessage, LLMUsage
 from app.prompts.loader import Prompt, RenderedPrompt, get_prompt
+from app.prompts.models import PromptId
 from app.rag.citations import SourceChunk, clean_answer, format_source, strip_markers
 from app.rag.refusal import AnswerStatus, RefusalReason
 from app.rag.retrieval.base import RetrievalTrace
@@ -58,7 +59,7 @@ def rewrite_question(history: list[Message], question: str) -> tuple[str, LLMUsa
     """One short call. Returns the original question when there is no history."""
     if not history:
         return question, None
-    rendered = get_prompt("query_rewrite").render(
+    rendered = get_prompt(PromptId.QUERY_REWRITE).render(
         history=_history_turns(history),
         question=question,
     )
@@ -81,7 +82,7 @@ def new_conversation(workspace_id: uuid.UUID, question: str) -> Conversation:
 
 def render_answer(question: str, sources: list[SourceChunk]) -> tuple[Prompt, RenderedPrompt]:
     """The context builder. Retrieved text sits under Sources, apart from the instructions."""
-    prompt = get_prompt("answer")
+    prompt = get_prompt(PromptId.ANSWER)
     context = "\n\n".join(format_source(source) for source in sources)
     return prompt, prompt.render(context=context, question=question)
 
@@ -89,7 +90,7 @@ def render_answer(question: str, sources: list[SourceChunk]) -> tuple[Prompt, Re
 def render_grounding(answer: str, citations: list[SourceChunk]) -> RenderedPrompt:
     """The optional second call. Only the chunks the answer actually cited."""
     context = "\n\n".join(format_source(source) for source in citations)
-    return get_prompt("grounding_check").render(answer=answer, context=context)
+    return get_prompt(PromptId.GROUNDING_CHECK).render(answer=answer, context=context)
 
 
 def _finalize(text: str, sources: list[SourceChunk]) -> tuple[str, list[SourceChunk]]:

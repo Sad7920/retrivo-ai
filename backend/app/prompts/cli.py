@@ -13,8 +13,8 @@ from app.prompts.loader import (
     get_prompt,
     load_manifest,
     parse_overrides,
-    prompt_path,
     prompts_dir,
+    resolve_prompt_path,
     resolved_versions,
 )
 
@@ -52,7 +52,7 @@ def _list() -> int:
     directory = prompts_dir()
     versions = resolved_versions(directory)
     overridden = set(parse_overrides(get_settings().prompt_overrides))
-    for prompt_id in load_manifest(directory):
+    for prompt_id in load_manifest(directory).versions:
         prompt = get_prompt(prompt_id, versions[prompt_id], root=directory)
         suffix = " (override)" if prompt_id in overridden else ""
         print(f"{prompt.ref}{suffix}  {prompt.content_hash}  {prompt.description}")
@@ -89,10 +89,7 @@ def _diff(prompt_id: str, left: str, right: str) -> int:
 
 
 def _read(directory: Path, prompt_id: str, version: str) -> str:
-    path = prompt_path(directory, prompt_id, version)
-    if not path.is_file():
-        raise PromptError(f"Prompt {prompt_id}@{version} is missing: {path.name} does not exist.")
-    return path.read_text(encoding="utf-8")
+    return resolve_prompt_path(directory, prompt_id, version).read_text(encoding="utf-8")
 
 
 def _write_block(text: str) -> None:

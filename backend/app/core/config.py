@@ -11,6 +11,9 @@ from app.rag.refusal import CitationPolicy
 # Ask can request at most this many chunks. The HTTP schema uses the same cap.
 RETRIEVAL_MAX_K = 20
 
+# `id=version` pairs, comma-separated. Empty follows prompts/manifest.yaml.
+PROMPT_OVERRIDES_ENV = "PROMPT_OVERRIDES"
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -95,7 +98,7 @@ class Settings(BaseSettings):
     grounding_check_enabled: bool = Field(default=False, alias="GROUNDING_CHECK_ENABLED")
     # Comma-separated id=version pairs. Empty follows prompts/manifest.yaml.
     # Example: answer=v2
-    prompt_overrides: str = Field(default="", alias="PROMPT_OVERRIDES")
+    prompt_overrides: str = Field(default="", alias=PROMPT_OVERRIDES_ENV)
 
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
     gemini_model: str = Field(default="gemini-3.8-flash", alias="GEMINI_MODEL")

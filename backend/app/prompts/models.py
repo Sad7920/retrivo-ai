@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import enum
+import re
 from datetime import date
 from typing import Self
 
@@ -9,6 +11,45 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 PROMPT_ID_PATTERN = r"^[a-z][a-z0-9_]*$"
 PROMPT_VERSION_PATTERN = r"^v[1-9][0-9]*$"
+
+# Layout and override syntax. The YAML files themselves are not generated from these.
+MANIFEST_FILENAME = "manifest.yaml"
+PROMPTS_DIR_NAME = "prompts"
+CONTENT_HASH_ALGORITHM = "sha256"
+OVERRIDE_LIST_SEPARATOR = ","
+OVERRIDE_PAIR_SEPARATOR = "="
+OVERRIDE_EXAMPLE = "answer=v2"
+PROMPT_REF_SEPARATOR = "@"
+
+
+class PromptId(enum.StrEnum):
+    """Ids the application asks for by name.
+
+    The manifest can name further ids. A new YAML file does not require a new member
+    until some call site loads it.
+    """
+
+    ANSWER = "answer"
+    QUERY_REWRITE = "query_rewrite"
+    GROUNDING_CHECK = "grounding_check"
+
+
+class PromptManifest(BaseModel):
+    """`manifest.yaml`: each prompt id maps to the version that is active."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    versions: dict[str, str] = Field(min_length=1)
+
+    @field_validator("versions")
+    @classmethod
+    def _ids_and_versions(cls, value: dict[str, str]) -> dict[str, str]:
+        for prompt_id, version in value.items():
+            if re.fullmatch(PROMPT_ID_PATTERN, prompt_id) is None:
+                raise ValueError(f"Invalid prompt id {prompt_id!r}.")
+            if re.fullmatch(PROMPT_VERSION_PATTERN, version) is None:
+                raise ValueError(f"Invalid prompt version {version!r}.")
+        return value
 
 
 class ChangelogEntry(BaseModel):

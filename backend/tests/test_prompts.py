@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import subprocess
 import sys
@@ -11,11 +12,13 @@ from pathlib import Path
 
 import pytest
 from jinja2 import StrictUndefined
+from jinja2.sandbox import SandboxedEnvironment
 
 from app.core.config import get_settings
 from app.db.models import Message, MessageRole
 from app.prompts import PromptError, boot_prompts, get_prompt, validate_active_prompts
 from app.prompts.loader import _ENV, load_manifest, prompts_dir
+from app.prompts.models import MANIFEST_FILENAME
 from app.rag.answer import rewrite_question
 from app.rag.prompts import SENTINEL
 from tests.fakes import FakeLLMClient
@@ -70,7 +73,7 @@ templates:
 
 
 def _catalog(tmp_path: Path, body: str, *, manifest: str = "answer: v1\n") -> None:
-    (tmp_path / "manifest.yaml").write_text(manifest, encoding="utf-8")
+    (tmp_path / MANIFEST_FILENAME).write_text(manifest, encoding="utf-8")
     (tmp_path / "answer.v1.yaml").write_text(body, encoding="utf-8")
 
 
@@ -89,6 +92,7 @@ def _cli(*args: str, overrides: str | None = None) -> subprocess.CompletedProces
 
 
 def test_render_uses_strict_undefined() -> None:
+    assert isinstance(_ENV, SandboxedEnvironment)
     assert _ENV.undefined is StrictUndefined
 
 
@@ -143,7 +147,7 @@ def test_unknown_version_is_rejected() -> None:
 
 
 def test_boot_refuses_a_broken_prompt_directory(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     body = _VALID.replace(
         'user: "Question: {{ question }}\\n"',
@@ -151,9 +155,14 @@ def test_boot_refuses_a_broken_prompt_directory(
     )
     _catalog(tmp_path, body)
     monkeypatch.setattr("app.prompts.loader.prompts_dir", lambda: tmp_path)
-    with pytest.raises(RuntimeError, match="Refusing to start: .*undeclared variable") as raised:
-        boot_prompts()
+    match = "Refusing to start: .*undeclared variable"
+    with caplog.at_level(logging.ERROR, logger="app.prompts.loader"):
+        with pytest.raises(RuntimeError, match=match) as raised:
+            boot_prompts()
     assert "answer.v1.yaml" in str(raised.value)
+    failed = [record for record in caplog.records if record.message == "prompt validation failed"]
+    assert failed
+    assert "answer.v1.yaml" in failed[0].error
 
 
 def test_app_checks_prompts_before_serving() -> None:
@@ -163,7 +172,7 @@ def test_app_checks_prompts_before_serving() -> None:
 
 def test_shipped_prompts_match_the_migrated_text() -> None:
     validate_active_prompts()
-    assert load_manifest(prompts_dir()) == {
+    assert load_manifest(prompts_dir()).versions == {
         "answer": "v1",
         "query_rewrite": "v1",
         "grounding_check": "v1",
@@ -172,6 +181,8 @@ def test_shipped_prompts_match_the_migrated_text() -> None:
     assert answer.ref == "answer@v1"
     assert answer.version == "v1"
     rendered = answer.render(context="CTX", question="Q")
+    assert rendered.ref == answer.ref
+    assert rendered.content_hash == answer.content_hash
     assert rendered.messages[0].content == _ANSWER_SYSTEM
     assert SENTINEL in rendered.messages[0].content
     assert rendered.messages[1].content == "Sources:\nCTX\n\nQuestion: Q\n"
@@ -236,6 +247,54 @@ def test_unknown_override_and_bad_syntax_fail(monkeypatch: pytest.MonkeyPatch) -
     get_settings.cache_clear()
     with pytest.raises(PromptError, match="answer=v2"):
         get_prompt("answer")
+
+    monkeypatch.setenv("PROMPT_OVERRIDES", "answer=v2,query_rewrite=v1")
+    get_settings.cache_clear()
+    assert get_prompt("answer").ref == "answer@v2"
+    assert get_prompt("query_rewrite").ref == "query_rewrite@v1"
+
+    monkeypatch.setenv("PROMPT_OVERRIDES", "answer=v9")
+    get_settings.cache_clear()
+    with pytest.raises(PromptError, match=r"answer\.v9\.yaml"):
+        get_prompt("answer")
+
+    monkeypatch.setenv("PROMPT_OVERRIDES", "answer=v2,answer=v1")
+    get_settings.cache_clear()
+    with pytest.raises(PromptError, match="repeats 'answer'"):
+        get_prompt("answer")
+    get_settings.cache_clear()
+
+
+def test_boot_logs_active_refs_and_warns_on_override(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    get_settings.cache_clear()
+    with caplog.at_level(logging.INFO, logger="app.prompts.loader"):
+        boot_prompts()
+    active = {
+        record.prompt_ref: record.prompt_hash
+        for record in caplog.records
+        if record.message == "active prompt"
+    }
+    assert active == {
+        "answer@v1": get_prompt("answer", "v1").content_hash,
+        "query_rewrite@v1": get_prompt("query_rewrite").content_hash,
+        "grounding_check@v1": get_prompt("grounding_check").content_hash,
+    }
+    assert not any(record.message == "prompt override active" for record in caplog.records)
+
+    caplog.clear()
+    monkeypatch.setenv("PROMPT_OVERRIDES", "answer=v2")
+    get_settings.cache_clear()
+    with caplog.at_level(logging.INFO, logger="app.prompts.loader"):
+        boot_prompts()
+    warnings = [record for record in caplog.records if record.message == "prompt override active"]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+    assert warnings[0].prompt_ref == "answer@v2"
+    assert warnings[0].prompt_hash == get_prompt("answer", "v2").content_hash
+    monkeypatch.setenv("PROMPT_OVERRIDES", "")
+    get_settings.cache_clear()
 
 
 def test_rewrite_transcript_keeps_the_old_shape(llm: FakeLLMClient) -> None:

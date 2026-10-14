@@ -107,6 +107,9 @@ def test_heuristic_ignores_docstrings(tmp_path: Path) -> None:
 def test_app_has_no_inline_prompts() -> None:
     findings: list[str] = []
     for path in sorted(APP_DIR.rglob("*.py")):
+        # Allow-list is this package only: the versioned templates live here.
+        # The walk is app/ Python, so tests, SQL migrations, and docs are out of scope.
+        # Docstrings are dropped in find_inline_prompts.
         if path.relative_to(APP_DIR).parts[0] == "prompts":
             continue
         findings.extend(find_inline_prompts(path))

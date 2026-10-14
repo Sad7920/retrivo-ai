@@ -128,7 +128,7 @@ npm run dev
 # Backend
 cd backend
 uv run alembic upgrade head   # includes the message prompt ref and hash
-uv run pytest          # 188 tests; the live Gemini test is skipped
+uv run pytest          # 189 tests; the live Gemini test is skipped
 # uv run pytest -m "not slow"  # skips the tests that load the real embedding model
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
@@ -257,9 +257,35 @@ each labeled "related but insufficient".
 
 The JSON body and the `done` event also include `prompt_version` (`v1`). The
 assistant message stores `prompt_ref` (`answer@v1`) and `prompt_hash` (sha256 of
-that prompt file). User messages leave both null. Active versions are
-`prompts/manifest.yaml`. `PROMPT_OVERRIDES=answer=v2` selects another file
-without a code change. `answer.v2.yaml` is present and not active.
+that prompt file). User messages leave both null.
+
+### Prompt versions
+
+Prompt text lives in `/prompts`, one version per file. The loader finds that
+directory from `backend/app/prompts/loader.py`, so the CLI works from any
+working directory once `app` can be imported. A file looks like this:
+
+| Field | Role |
+| --- | --- |
+| `id`, `version` | Must match the filename `<id>.<version>.yaml` (`answer.v1.yaml`) |
+| `description` | One line, shown by `list` |
+| `changelog` | `version`, `date`, and `note`. Include the file's own version |
+| `model_params` | `temperature` and `max_output_tokens`, passed on to the model call |
+| `variables` | Every Jinja name the templates use. Each declared name has to appear in a template |
+| `templates` | `system` and `user`, Jinja2. Question and chunk text are variables |
+
+`prompts/manifest.yaml` maps each id to the active version (`answer: v1`).
+To add a version, copy the file (`answer.v3.yaml`), set `version`, and add a
+changelog entry. Leave the previous file as it is: its bytes are the stored
+hash. Switch the active version in the manifest, or for one process:
+
+```bash
+PROMPT_OVERRIDES=answer=v2
+```
+
+Several overrides are comma-separated (`answer=v2,query_rewrite=v1`). An unknown
+id or version stops startup. `answer.v2.yaml` is shipped and inactive so two
+versions can be compared.
 
 ```bash
 cd backend
@@ -267,6 +293,8 @@ uv run python -m app.prompts list
 uv run python -m app.prompts show answer
 uv run python -m app.prompts diff answer v1 v2
 ```
+
+Run these from `backend`. They print the prompt files.
 
 Suggest a threshold from a JSONL file of `{"question": "...", "answerable": true}`:
 
