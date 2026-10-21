@@ -89,6 +89,13 @@ the download. After the files are cached, ingestion and `/search` run locally
 and do not call an embeddings API. The same download happens the first time
 you run `uv run pytest`, because the indexing test loads the real model.
 
+The first question that re-ranks, which is the default, also downloads the
+cross-encoder `cross-encoder/ms-marco-MiniLM-L-6-v2` into that cache. `pytest`
+turns re-ranking off, so the suite does not download it. A normal `/ask` and
+`uv run python scripts/bench_retrieval.py` do. Set `RERANK_MODEL` to
+`BAAI/bge-reranker-base` if you want that scorer instead; it is a separate
+download.
+
 ### 3. Frontend
 
 ```bash

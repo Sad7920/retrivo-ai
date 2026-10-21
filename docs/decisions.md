@@ -329,3 +329,13 @@ The client remembers developer mode and the retrieval settings (`mode`, `rerank`
 
 The same local file sets `REFUSAL_MIN_SCORE=0.05`. `cross-encoder/ms-marco-MiniLM-L-6-v2` scored a resume passage that contains the employer at 0.12 for the question as asked, and about 0.99 only after a rewrite inserted the person's name from an earlier answer. The product default stays 0.15. The cutoff applies only to the top score: passages below the top k never reach the model either way. 0.05 lets that 0.12 passage through and still refuses when the best score is near 0.
 
+---
+
+## 2026-10-21 — Phase 2 cleanup: scoring does not import the database
+
+**Context.** Phase 3 eval has to run chunking, BM25, hybrid fusion, re-rank, the refusal gate, citation checks, and prompt rendering with no Postgres and no Clerk. The scoring module was also the place that loaded chunk rows, and the answer helpers were typed as ORM models.
+
+**Decision.** `app.api.retrieval` loads the chunk rows and the BM25 cache. `execute` only scores. `SourceType` lives next to the citation helpers, and the ORM re-exports it so existing imports keep the same enum. A new conversation row is created in the ask route. `rewrite_question` takes any object with `role` and `content`, which a `Message` row still is. Thresholds, prompt files, and ranking are unchanged.
+
+**Cost.** `/search` and `/ask` import the loader from `app.api.retrieval`. Nothing outside the ask route was constructing conversations through `app.rag.answer`.
+
