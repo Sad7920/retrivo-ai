@@ -9,9 +9,9 @@ from fastapi import APIRouter, Query
 from sqlalchemy import select
 
 from app.api.deps import DbSession, OwnedWorkspace
+from app.api.retrieval import retrieve_workspace
 from app.db.models import Chunk, Document
 from app.rag.retrieval.base import RetrievedChunk, ranking_score, stage_scores
-from app.rag.retrieval.service import retrieve_workspace
 from app.schemas.search import SearchHit, SearchQuery
 
 router = APIRouter(prefix="/workspaces", tags=["search"])

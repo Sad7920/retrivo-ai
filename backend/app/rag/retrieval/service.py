@@ -1,4 +1,4 @@
-"""Workspace retrieval. The database is used only to refill a stale BM25 index."""
+"""Retrieval execution. No database."""
 
 from __future__ import annotations
 
@@ -8,14 +8,9 @@ import uuid
 from collections.abc import Callable
 from dataclasses import replace
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.core.config import get_settings
-from app.db.models import Chunk
 from app.rag.rerank import rerank_chunks
 from app.rag.retrieval.base import (
-    IndexChunk,
     RetrievalMode,
     RetrievalResult,
     RetrievalTrace,
@@ -24,40 +19,10 @@ from app.rag.retrieval.base import (
     elapsed_ms,
     split_vector_stage_ms,
 )
-from app.rag.retrieval.bm25 import BM25Retriever
-from app.rag.retrieval.cache import get_bm25_cache
 from app.rag.retrieval.hybrid import HybridRetriever
 from app.rag.retrieval.vector import VectorRetriever
 
 logger = logging.getLogger(__name__)
-
-
-def load_index_chunks(db: Session, workspace_id: uuid.UUID) -> list[IndexChunk]:
-    rows = db.scalars(select(Chunk).where(Chunk.workspace_id == workspace_id))
-    return [IndexChunk(id=row.id, text=row.text, document_id=str(row.document_id)) for row in rows]
-
-
-def bm25_retriever(db: Session, workspace_id: uuid.UUID) -> BM25Retriever:
-    """Return the cached index, or build one from `db` and cache it."""
-    cache = get_bm25_cache()
-    version = cache.version(workspace_id)
-    cached = cache.get(workspace_id, version)
-    if cached is not None:
-        return cached
-    chunks = load_index_chunks(db, workspace_id)
-    started = time.perf_counter()
-    retriever = BM25Retriever(chunks)
-    build_ms = round((time.perf_counter() - started) * 1000)
-    if cache.put(workspace_id, version, retriever):
-        logger.info(
-            "bm25 index built",
-            extra={
-                "workspace_id": str(workspace_id),
-                "chunks": len(chunks),
-                "build_ms": build_ms,
-            },
-        )
-    return retriever
 
 
 def execute(
@@ -83,6 +48,17 @@ def execute(
         raise ValueError("bm25 retriever is required")
     if mode is RetrievalMode.BM25:
         return _timed_stage(workspace_id, mode, bm25, lambda: bm25.retrieve(query, k), "bm25")
+    return _hybrid(workspace_id, query, k, vector, bm25, rerank)
+
+
+def _hybrid(
+    workspace_id: uuid.UUID,
+    query: str,
+    k: int,
+    vector: VectorRetriever,
+    bm25: Retriever,
+    rerank: bool | None,
+) -> RetrievalResult:
     settings = get_settings()
     use_rerank = settings.rerank_enabled if rerank is None else rerank
     pool = settings.rerank_candidates if use_rerank else k
@@ -149,15 +125,3 @@ def _timed_stage(
         },
     )
     return RetrievalResult(chunks=hits, trace=trace, candidates=list(hits), reranked=False)
-
-
-def retrieve_workspace(
-    db: Session,
-    workspace_id: uuid.UUID,
-    query: str,
-    k: int,
-    mode: RetrievalMode,
-    rerank: bool | None = None,
-) -> RetrievalResult:
-    bm25 = None if mode is RetrievalMode.VECTOR else bm25_retriever(db, workspace_id)
-    return execute(workspace_id, query, k, mode, bm25, rerank)

@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session, object_session
 
 from app import llm as llm_api
 from app.api.debug_payload import build_debug, included_debug
+from app.api.retrieval import bm25_retriever
 from app.core.config import get_settings
 from app.db.models import Chunk, Conversation, Document, Message, MessageRole
 from app.llm.types import ChatMessage, LLMError, LLMResult, LLMUsage, add_usage
@@ -40,7 +41,7 @@ from app.rag.retrieval.base import (
     ranking_score,
     stage_scores,
 )
-from app.rag.retrieval.service import bm25_retriever, execute
+from app.rag.retrieval.service import execute
 from app.schemas.ask import (
     SSE_CITATIONS,
     SSE_DONE,
