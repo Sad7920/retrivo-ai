@@ -193,12 +193,10 @@ export function WorkspaceView({
       </aside>
 
       <Drawer
-        swipeDirection="left"
         open={inspectKey !== null}
         onOpenChange={(open) => {
           if (!open) setInspectKey(null);
         }}
-        // direction="right"
         autoFocus
       >
         <DrawerContent className="h-full bg-surface p-0 data-[vaul-drawer-direction=right]:w-inspect! data-[vaul-drawer-direction=right]:max-w-none! data-[vaul-drawer-direction=right]:sm:max-w-none! data-[vaul-drawer-direction=right]:lg:w-inspect-beside! data-[vaul-drawer-direction=right]:lg:right-sources!">
