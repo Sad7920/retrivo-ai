@@ -17,6 +17,22 @@ const citation: Citation = {
   paragraph_end: 2,
   text: "The rebate is 30 percent.",
   source_uri: null,
+  vector_score: null,
+  vector_rank: null,
+  bm25_score: null,
+  bm25_rank: null,
+  fused_score: null,
+  rerank_score: null,
+  rerank_rank: null,
+};
+
+const trace = {
+  embed_ms: 1,
+  vector_ms: 1,
+  bm25_ms: 1,
+  fusion_ms: 0,
+  rerank_ms: 0,
+  llm_ms: 0,
 };
 
 const chunk: RetrievedSource = { ...citation, score: 0.8 };
@@ -78,8 +94,10 @@ describe("reduceAskEvent", () => {
         latency_ms: 12,
         usage: null,
         model: null,
+        retrieval_trace: trace,
         status: "answered" as const,
         refusal_reason: null,
+        prompt_version: "v1",
       },
     };
     expect(reduceAskEvent(turn, event)).toBe(turn);
@@ -122,8 +140,10 @@ describe("reduceAskEvent", () => {
         latency_ms: 4,
         usage: null,
         model: null,
+        retrieval_trace: trace,
         status: "refused",
         refusal_reason: "no_relevant_evidence",
+        prompt_version: "v1",
         debug,
       },
     });
@@ -148,8 +168,10 @@ describe("reduceAskEvent", () => {
         latency_ms: 8,
         usage: null,
         model: null,
+        retrieval_trace: trace,
         status: "refused",
         refusal_reason: "ungrounded_claims",
+        prompt_version: "v1",
       },
     });
     expect(retracted.content).toBe(INSUFFICIENT_EVIDENCE);

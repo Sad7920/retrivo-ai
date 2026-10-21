@@ -53,6 +53,13 @@ export function candidateToCitation(candidate: DebugCandidate, index = 1000): Ci
     paragraph_end: candidate.paragraph_end,
     text: candidate.text,
     source_uri: candidate.source_uri,
+    vector_score: candidate.vector_score,
+    vector_rank: candidate.vector_rank,
+    bm25_score: candidate.bm25_score,
+    bm25_rank: candidate.bm25_rank,
+    fused_score: candidate.fused_score,
+    rerank_score: candidate.rerank_score,
+    rerank_rank: candidate.rerank_rank,
   };
 }
 

@@ -54,6 +54,13 @@ export type Citation = {
   paragraph_end: number;
   text: string;
   source_uri: string | null;
+  vector_score: number | null;
+  vector_rank: number | null;
+  bm25_score: number | null;
+  bm25_rank: number | null;
+  fused_score: number | null;
+  rerank_score: number | null;
+  rerank_rank: number | null;
 };
 
 export type RetrievedSource = Citation & { score: number };
@@ -146,6 +153,8 @@ export type ChatMessage = {
   latency_ms: number | null;
   token_usage: TokenUsage | null;
   retrieval_trace: RetrievalTrace | null;
+  prompt_ref: string | null;
+  prompt_hash: string | null;
   debug: AskDebug | null;
   created_at: string;
 };
@@ -169,9 +178,10 @@ export type AskStreamEvent =
         latency_ms: number;
         usage: TokenUsage | null;
         model: string | null;
-        retrieval_trace?: RetrievalTrace;
+        retrieval_trace: RetrievalTrace;
         status: AnswerStatus;
         refusal_reason: RefusalReason | null;
+        prompt_version: string;
         debug?: AskDebug;
       };
     }
@@ -424,7 +434,8 @@ function asDone(data: Record<string, unknown>): DoneData {
     typeof data.conversation_id !== "string" ||
     typeof data.message_id !== "string" ||
     typeof data.latency_ms !== "number" ||
-    !isNullableString(data.model)
+    !isNullableString(data.model) ||
+    typeof data.prompt_version !== "string"
   ) {
     throw new TypeError("Malformed done event");
   }
@@ -434,12 +445,11 @@ function asDone(data: Record<string, unknown>): DoneData {
     latency_ms: data.latency_ms,
     usage: asUsage(data.usage),
     model: data.model,
+    retrieval_trace: asTrace(data.retrieval_trace),
     status: asStatus(data.status),
     refusal_reason: asRefusalReason(data.refusal_reason),
+    prompt_version: data.prompt_version,
   };
-  if (data.retrieval_trace !== undefined) {
-    done.retrieval_trace = asTrace(data.retrieval_trace);
-  }
   if (isRecord(data.debug)) {
     done.debug = asDebug(data.debug);
   }
@@ -643,7 +653,20 @@ function asCitation(value: unknown): Citation {
     paragraph_end: value.paragraph_end,
     text: value.text,
     source_uri: value.source_uri,
+    vector_score: asOptionalScore(value.vector_score),
+    vector_rank: asOptionalScore(value.vector_rank),
+    bm25_score: asOptionalScore(value.bm25_score),
+    bm25_rank: asOptionalScore(value.bm25_rank),
+    fused_score: asOptionalScore(value.fused_score),
+    rerank_score: asOptionalScore(value.rerank_score),
+    rerank_rank: asOptionalScore(value.rerank_rank),
   };
+}
+
+function asOptionalScore(value: unknown): number | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "number") return value;
+  throw new TypeError("Malformed citation");
 }
 
 function isSourceType(value: unknown): value is SourceType {

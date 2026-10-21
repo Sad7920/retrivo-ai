@@ -20,6 +20,13 @@ const rebate: Citation = {
   paragraph_end: 2,
   text: "The rebate is 30 percent.",
   source_uri: null,
+  vector_score: null,
+  vector_rank: null,
+  bm25_score: null,
+  bm25_rank: null,
+  fused_score: null,
+  rerank_score: null,
+  rerank_rank: null,
 };
 
 function renderAnswer(text: string, onSelect = vi.fn()) {

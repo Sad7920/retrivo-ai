@@ -15,6 +15,22 @@ const citation: Citation = {
   paragraph_end: 2,
   text: "The rebate is 30 percent.",
   source_uri: null,
+  vector_score: null,
+  vector_rank: null,
+  bm25_score: null,
+  bm25_rank: null,
+  fused_score: null,
+  rerank_score: null,
+  rerank_rank: null,
+};
+
+const trace = {
+  embed_ms: 1,
+  vector_ms: 2,
+  bm25_ms: 3,
+  fusion_ms: 4,
+  rerank_ms: 5,
+  llm_ms: 6,
 };
 
 describe("decodeAskEvent", () => {
@@ -38,35 +54,31 @@ describe("decodeAskEvent", () => {
       latency_ms: 12,
       usage: { prompt_tokens: 3, completion_tokens: null },
       model: "gemini-3.8-flash",
+      retrieval_trace: trace,
       status: "answered",
       refusal_reason: null,
+      prompt_version: "v1",
     };
     expect(decodeAskEvent("done", data)).toEqual({ event: "done", data });
   });
 
-  it("keeps a retrieval trace on the done event", () => {
-    const retrieval_trace = {
-      embed_ms: 1,
-      vector_ms: 2,
-      bm25_ms: 3,
-      fusion_ms: 4,
-      rerank_ms: 5,
-      llm_ms: 6,
-    };
+  it("keeps a retrieval trace and the prompt version on the done event", () => {
     const data = {
       conversation_id: "c1",
       message_id: "m1",
       latency_ms: 12,
       usage: null,
       model: null,
-      retrieval_trace,
+      retrieval_trace: trace,
       status: "refused",
       refusal_reason: "no_relevant_evidence",
+      prompt_version: "v1",
     };
     expect(decodeAskEvent("done", data)).toEqual({ event: "done", data });
-    expect(() => decodeAskEvent("done", { ...data, retrieval_trace: { ...retrieval_trace, rerank_ms: -1 } })).toThrow(
+    expect(() => decodeAskEvent("done", { ...data, retrieval_trace: { ...trace, rerank_ms: -1 } })).toThrow(
       TypeError
     );
+    expect(() => decodeAskEvent("done", { ...data, prompt_version: 1 })).toThrow(TypeError);
   });
 
   it("accepts a retract that replaces streamed text", () => {
