@@ -30,16 +30,11 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import Uuid
 
 from app.rag.refusal import AnswerStatus, RefusalReason
+from app.rag.source_type import SourceType
 
 
 class Base(DeclarativeBase):
     pass
-
-
-class SourceType(enum.StrEnum):
-    PDF = "pdf"
-    MARKDOWN = "markdown"
-    WEB = "web"
 
 
 class DocumentStatus(enum.StrEnum):

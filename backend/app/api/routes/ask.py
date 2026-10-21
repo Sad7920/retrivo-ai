@@ -17,7 +17,7 @@ from app.api.debug_payload import included_debug
 from app.api.deps import DbSession, OwnedWorkspace
 from app.core.config import get_settings
 from app.db.models import Conversation
-from app.rag.answer import CompletedAnswer, new_conversation
+from app.rag.answer import CompletedAnswer
 from app.rag.citations import SourceChunk
 from app.rag.refusal import CLOSEST_LABEL
 from app.schemas.ask import (
@@ -43,6 +43,8 @@ from app.schemas.ask import (
 )
 
 router = APIRouter(prefix="/workspaces", tags=["ask"])
+
+_TITLE_MAX_CHARS = 80
 
 _SSE_HEADERS = {
     "Cache-Control": "no-cache",
@@ -111,7 +113,7 @@ def _conversation(
     question: str,
 ) -> Conversation:
     if conversation_id is None:
-        return new_conversation(workspace_id, question)
+        return _new_conversation(workspace_id, question)
     row = db.scalar(
         select(Conversation).where(
             Conversation.id == conversation_id,
@@ -121,6 +123,11 @@ def _conversation(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
     return row
+
+
+def _new_conversation(workspace_id: uuid.UUID, question: str) -> Conversation:
+    title = " ".join(question.split())[:_TITLE_MAX_CHARS] or "New conversation"
+    return Conversation(id=uuid.uuid4(), workspace_id=workspace_id, title=title)
 
 
 async def _sse(db: DbSession, turn: Turn, *, include_debug: bool) -> AsyncIterator[str]:

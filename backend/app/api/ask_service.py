@@ -297,7 +297,7 @@ async def _resolve(turn: Turn, text: str) -> tuple[ReviewedAnswer, LLMUsage | No
     or a JSON parse failure keeps that answer.
     """
     settings = get_settings()
-    cleaned, _indexes = rag_answer._finalize(text, turn.sources)
+    cleaned, _indexes = rag_answer.finalize_answer(text, turn.sources)
     reviewed = review_generation(
         cleaned,
         {source.index for source in turn.sources},
@@ -361,7 +361,7 @@ async def _ground(
 
 
 def _citations(turn: Turn, indexes: list[int]) -> list[SourceChunk]:
-    return rag_answer._cited_sources(turn.sources, indexes)
+    return rag_answer.cited_sources(turn.sources, indexes)
 
 
 def _save_refusal(db: Session, turn: Turn, reason: RefusalReason) -> CompletedAnswer:

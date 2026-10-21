@@ -10,8 +10,8 @@ import re
 import uuid
 from dataclasses import dataclass
 
-from app.db.models import SourceType
 from app.rag.retrieval.base import stage_scores
+from app.rag.source_type import SourceType
 
 # A marker we are still reading is at most "[20]" (k is capped at 20).
 _MAX_HOLD = 6

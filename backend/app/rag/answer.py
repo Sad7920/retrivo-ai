@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime
+from typing import Any, Protocol
 
 from app import llm as llm_api
-from app.db.models import Conversation, Message, MessageRole
 from app.llm.types import ChatMessage, LLMUsage
 from app.prompts.loader import Prompt, RenderedPrompt, get_prompt
 from app.prompts.models import PromptId
@@ -17,13 +18,26 @@ from app.rag.retrieval.base import RetrievalMode, RetrievalTrace, RetrievedChunk
 
 _REWRITE_MAX_CHARS = 500
 _HISTORY_SNIPPET_CHARS = 400
-_TITLE_MAX_CHARS = 80
+
+
+class ConversationRef(Protocol):
+    """The fields the answer path reads. A Conversation row satisfies this."""
+
+    id: uuid.UUID
+    created_at: datetime
+
+
+class HistoryMessage(Protocol):
+    """One prior turn. A Message row satisfies this; eval can pass a plain object."""
+
+    role: object
+    content: str
 
 
 @dataclass
 class Turn:
     workspace_id: uuid.UUID
-    conversation: Conversation
+    conversation: ConversationRef
     question: str
     standalone_query: str
     sources: list[SourceChunk]
@@ -61,7 +75,9 @@ class CompletedAnswer:
     debug: dict[str, Any]
 
 
-def rewrite_question(history: list[Message], question: str) -> tuple[str, LLMUsage | None]:
+def rewrite_question(
+    history: Sequence[HistoryMessage], question: str
+) -> tuple[str, LLMUsage | None]:
     """One short call. Returns the original question when there is no history."""
     if not history:
         return question, None
@@ -81,11 +97,6 @@ def rewrite_question(history: list[Message], question: str) -> tuple[str, LLMUsa
     return rewritten[:_REWRITE_MAX_CHARS], result.usage
 
 
-def new_conversation(workspace_id: uuid.UUID, question: str) -> Conversation:
-    title = " ".join(question.split())[:_TITLE_MAX_CHARS] or "New conversation"
-    return Conversation(id=uuid.uuid4(), workspace_id=workspace_id, title=title)
-
-
 def render_answer(question: str, sources: list[SourceChunk]) -> tuple[Prompt, RenderedPrompt]:
     """The context builder. Retrieved text sits under Sources, apart from the instructions."""
     prompt = get_prompt(PromptId.ANSWER)
@@ -99,12 +110,12 @@ def render_grounding(answer: str, citations: list[SourceChunk]) -> RenderedPromp
     return get_prompt(PromptId.GROUNDING_CHECK).render(answer=answer, context=context)
 
 
-def _finalize(text: str, sources: list[SourceChunk]) -> tuple[str, list[SourceChunk]]:
+def finalize_answer(text: str, sources: list[SourceChunk]) -> tuple[str, list[SourceChunk]]:
     cleaned, indexes = _clean(text, {source.index for source in sources})
-    return cleaned, _cited_sources(sources, indexes)
+    return cleaned, cited_sources(sources, indexes)
 
 
-def _cited_sources(sources: list[SourceChunk], indexes: list[int]) -> list[SourceChunk]:
+def cited_sources(sources: list[SourceChunk], indexes: list[int]) -> list[SourceChunk]:
     by_index = {source.index: source for source in sources}
     return [by_index[number] for number in indexes]
 
@@ -114,11 +125,11 @@ def _clean(text: str, valid: set[int]) -> tuple[str, list[int]]:
     return cleaned.strip(), cited
 
 
-def _history_turns(history: list[Message]) -> list[dict[str, str]]:
+def _history_turns(history: Sequence[HistoryMessage]) -> list[dict[str, str]]:
     """Speaker and clipped text for the rewrite template. Markers are removed."""
     turns: list[dict[str, str]] = []
     for message in history:
-        speaker = "User" if message.role == MessageRole.USER else "Assistant"
+        speaker = "User" if message.role == "user" else "Assistant"
         content = " ".join(strip_markers(message.content).split())
         if len(content) > _HISTORY_SNIPPET_CHARS:
             content = content[:_HISTORY_SNIPPET_CHARS]
