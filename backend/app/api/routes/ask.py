@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api.ask_service import Turn, complete_ask, iter_events, prepare_turn
+from app.api.debug_payload import included_debug
 from app.api.deps import DbSession, OwnedWorkspace
 from app.core.config import get_settings
 from app.db.models import Conversation
@@ -31,7 +32,6 @@ from app.schemas.ask import (
     CitationRead,
     CitationsEvent,
     ClosestSourceRead,
-    DebugRead,
     DoneEvent,
     ErrorEvent,
     RetractEvent,
@@ -154,7 +154,7 @@ def _response(completed: CompletedAnswer, *, include_debug: bool) -> AskResponse
         model=completed.model,
         prompt_version=completed.prompt_version,
         retrieval_trace=RetrievalTraceRead.model_validate(completed.trace.as_dict()),
-        debug=DebugRead.model_validate(completed.debug) if include_debug else None,
+        debug=included_debug(completed.debug, include=include_debug),
     )
 
 

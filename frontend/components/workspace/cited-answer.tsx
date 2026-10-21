@@ -4,13 +4,11 @@ import { Check, Copy, Loader2, RefreshCw } from "lucide-react";
 import { useState } from "react";
 
 import { AssistantMessage } from "@/components/retrivo/message";
-import { RefusalCard, type ClosestPassage } from "@/components/retrivo/refusal-card";
+import { REFUSAL_MESSAGE, RefusalCard, type ClosestPassage } from "@/components/retrivo/refusal-card";
 import { AnswerMarkdown } from "@/components/workspace/answer-markdown";
 import { Button } from "@/components/ui/button";
 import type { Citation, RefusalReason } from "@/lib/api";
-import { INSUFFICIENT_EVIDENCE, isRefusal } from "@/lib/source-format";
-
-const REFUSAL_COPY = INSUFFICIENT_EVIDENCE;
+import { isRefusal } from "@/lib/source-format";
 
 export function CitedAnswer({
   text,
@@ -76,9 +74,9 @@ export function CitedAnswer({
 
       {!searching && (text || failedMessage) && (
         <div className="mt-2 flex gap-1">
-          {text && <CopyAnswer text={showRefusal ? REFUSAL_COPY : text} />}
+          {text && <CopyAnswer text={showRefusal ? REFUSAL_MESSAGE : text} />}
           {developerMode && onInspect && (
-            <Button type="button" variant="ghost" onClick={onInspect}>
+            <Button type="button" variant="ghost" aria-label="Inspect" onClick={onInspect}>
               Inspect
             </Button>
           )}

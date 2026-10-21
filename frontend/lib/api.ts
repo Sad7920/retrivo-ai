@@ -549,36 +549,43 @@ function isRetrievalMode(value: unknown): value is RetrievalMode {
   return value === "vector" || value === "bm25" || value === "hybrid";
 }
 
-const REFUSAL_REASONS = [
+const REFUSAL_REASONS: readonly RefusalReason[] = [
   "no_relevant_evidence",
   "model_declined",
   "citation_violation",
   "ungrounded_claims",
-] as const;
+];
 
 function asStatus(value: unknown): AnswerStatus {
   if (value === "answered" || value === "refused") return value;
   throw new TypeError("Malformed answer status");
 }
 
+function isRefusalReason(value: unknown): value is RefusalReason {
+  return typeof value === "string" && REFUSAL_REASONS.some((reason) => reason === value);
+}
+
 function asRefusalReason(value: unknown): RefusalReason | null {
   if (value === null) return null;
-  if (typeof value === "string" && (REFUSAL_REASONS as readonly string[]).includes(value)) {
-    return value as RefusalReason;
-  }
+  if (isRefusalReason(value)) return value;
   throw new TypeError("Malformed refusal reason");
+}
+
+function asStageMs(value: unknown): number {
+  if (typeof value !== "number" || value < 0) throw new TypeError("Malformed retrieval trace");
+  return value;
 }
 
 function asTrace(value: unknown): RetrievalTrace {
   if (!isRecord(value)) throw new TypeError("Malformed retrieval trace");
-  const stages = ["embed_ms", "vector_ms", "bm25_ms", "fusion_ms", "rerank_ms", "llm_ms"] as const;
-  const trace = {} as RetrievalTrace;
-  for (const stage of stages) {
-    const item = value[stage];
-    if (typeof item !== "number" || item < 0) throw new TypeError("Malformed retrieval trace");
-    trace[stage] = item;
-  }
-  return trace;
+  return {
+    embed_ms: asStageMs(value.embed_ms),
+    vector_ms: asStageMs(value.vector_ms),
+    bm25_ms: asStageMs(value.bm25_ms),
+    fusion_ms: asStageMs(value.fusion_ms),
+    rerank_ms: asStageMs(value.rerank_ms),
+    llm_ms: asStageMs(value.llm_ms),
+  };
 }
 
 function asUsage(value: unknown): TokenUsage | null {

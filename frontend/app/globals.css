@@ -316,6 +316,39 @@
   animation: refusal-in 240ms ease-out;
 }
 
+/* Debug table body (13px) and the 11px mono captions under each score. */
+@utility text-debug {
+  font-size: 13px;
+}
+
+@utility text-micro {
+  font-size: 11px;
+}
+
+/* Refusal heading: Inter 500 at 18px, the size below the serif display floor. */
+@utility text-refusal-title {
+  font-size: 18px;
+  line-height: 1.375;
+  font-weight: 500;
+}
+
+/* Inspect drawer. 380px is the sources panel, 760px the thread, 720px the drawer on its own. */
+@utility right-sources {
+  right: 380px;
+}
+
+@utility w-inspect {
+  width: min(100%, 720px);
+}
+
+@utility w-inspect-beside {
+  width: min(100% - 380px, 760px);
+}
+
+@utility min-w-debug-table {
+  min-width: 680px;
+}
+
 /* Frosted floating nav pill (landing page only). */
 @utility frosted {
   background-color: color-mix(in srgb, var(--surface) 72%, transparent);

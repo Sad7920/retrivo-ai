@@ -2,22 +2,17 @@
 
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 
-import type { RetrievalMode } from "@/lib/api";
+import {
+  DEFAULT_RETRIEVAL_SETTINGS,
+  DEVELOPER_MODE_KEY,
+  RETRIEVAL_SETTINGS_KEY,
+  clampFinalK,
+  parseRetrievalSettings,
+  type RetrievalSettings,
+} from "@/lib/developer-preferences";
 
-const MODE_KEY = "retrivo.developerMode";
-const SETTINGS_KEY = "retrivo.retrievalSettings";
-
-export type RetrievalSettings = {
-  mode: RetrievalMode;
-  rerank: boolean;
-  k: number;
-};
-
-export const DEFAULT_RETRIEVAL_SETTINGS: RetrievalSettings = {
-  mode: "hybrid",
-  rerank: true,
-  k: 5,
-};
+export type { RetrievalSettings };
+export { DEFAULT_RETRIEVAL_SETTINGS };
 
 type DeveloperContextValue = {
   enabled: boolean;
@@ -36,8 +31,35 @@ let hydrated = false;
 function hydrate() {
   if (hydrated || typeof window === "undefined") return;
   hydrated = true;
-  enabledSnapshot = window.localStorage.getItem(MODE_KEY) === "true";
-  settingsSnapshot = readSettings();
+  enabledSnapshot = readStorage(DEVELOPER_MODE_KEY) === "true";
+  settingsSnapshot = readStoredSettings();
+}
+
+function readStoredSettings(): RetrievalSettings {
+  const raw = readStorage(RETRIEVAL_SETTINGS_KEY);
+  if (!raw) return DEFAULT_RETRIEVAL_SETTINGS;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parseRetrievalSettings(parsed);
+  } catch {
+    return DEFAULT_RETRIEVAL_SETTINGS;
+  }
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Private mode and blocked storage keep the in-memory snapshot for this tab.
+  }
 }
 
 function emit() {
@@ -78,7 +100,7 @@ export function DeveloperProvider({ children }: { children: React.ReactNode }) {
 
   const setEnabled = useCallback((value: boolean) => {
     enabledSnapshot = value;
-    window.localStorage.setItem(MODE_KEY, value ? "true" : "false");
+    writeStorage(DEVELOPER_MODE_KEY, value ? "true" : "false");
     emit();
   }, []);
 
@@ -86,10 +108,10 @@ export function DeveloperProvider({ children }: { children: React.ReactNode }) {
     const next = {
       mode: value.mode,
       rerank: value.rerank,
-      k: clampK(value.k),
+      k: clampFinalK(value.k),
     };
     settingsSnapshot = next;
-    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
+    writeStorage(RETRIEVAL_SETTINGS_KEY, JSON.stringify(next));
     emit();
   }, []);
 
@@ -105,28 +127,4 @@ export function useDeveloperMode(): DeveloperContextValue {
   const value = useContext(DeveloperContext);
   if (!value) throw new Error("useDeveloperMode must be used within DeveloperProvider");
   return value;
-}
-
-function readSettings(): RetrievalSettings {
-  try {
-    const raw = window.localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_RETRIEVAL_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<RetrievalSettings>;
-    const mode =
-      parsed.mode === "vector" || parsed.mode === "bm25" || parsed.mode === "hybrid"
-        ? parsed.mode
-        : "hybrid";
-    return {
-      mode,
-      rerank: typeof parsed.rerank === "boolean" ? parsed.rerank : true,
-      k: clampK(typeof parsed.k === "number" ? parsed.k : 5),
-    };
-  } catch {
-    return DEFAULT_RETRIEVAL_SETTINGS;
-  }
-}
-
-function clampK(value: number): number {
-  if (!Number.isFinite(value)) return 5;
-  return Math.min(20, Math.max(1, Math.round(value)));
 }

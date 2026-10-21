@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { reduceAskEvent, type AssistantTurn } from "./ask-reducer";
 import type { Citation, RetrievedSource } from "./api";
+import { INSUFFICIENT_EVIDENCE } from "./source-format";
 
 const citation: Citation = {
   index: 1,
@@ -89,11 +90,11 @@ describe("reduceAskEvent", () => {
     const next = reduceAskEvent(streamed, {
       event: "retract",
       data: {
-        text: "I don't have enough evidence in the provided documents to answer this.",
+        text: INSUFFICIENT_EVIDENCE,
         refusal_reason: "citation_violation",
       },
     });
-    expect(next.content).toBe("I don't have enough evidence in the provided documents to answer this.");
+    expect(next.content).toBe(INSUFFICIENT_EVIDENCE);
     expect(next.refused).toBe(true);
     expect(next.refusalReason).toBe("citation_violation");
     expect(next.retracted).toBe(true);
@@ -131,5 +132,32 @@ describe("reduceAskEvent", () => {
     expect(next.messageId).toBe("m1");
     expect(next.debug).toBe(debug);
     expect(next.retracted).toBe(false);
+  });
+
+  it("replaces streamed text once, then lets done set the final refusal", () => {
+    const streamed = reduceAskEvent(empty, { event: "token", data: { text: "Canberra is the capital." } });
+    const retracted = reduceAskEvent(streamed, {
+      event: "retract",
+      data: { text: INSUFFICIENT_EVIDENCE, refusal_reason: "citation_violation" },
+    });
+    const done = reduceAskEvent(retracted, {
+      event: "done",
+      data: {
+        conversation_id: "c1",
+        message_id: "m1",
+        latency_ms: 8,
+        usage: null,
+        model: null,
+        status: "refused",
+        refusal_reason: "ungrounded_claims",
+      },
+    });
+    expect(retracted.content).toBe(INSUFFICIENT_EVIDENCE);
+    expect(retracted.searching).toBe(false);
+    expect(done.content).toBe(INSUFFICIENT_EVIDENCE);
+    expect(done.refused).toBe(true);
+    expect(done.refusalReason).toBe("ungrounded_claims");
+    expect(done.retracted).toBe(true);
+    expect(done.messageId).toBe("m1");
   });
 });

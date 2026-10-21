@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from app import llm as llm_api
-from app.api.debug_payload import build_debug
+from app.api.debug_payload import build_debug, included_debug
 from app.core.config import get_settings
 from app.db.models import Chunk, Conversation, Document, Message, MessageRole
 from app.llm.types import ChatMessage, LLMError, LLMResult, LLMUsage, add_usage
@@ -48,7 +48,6 @@ from app.schemas.ask import (
     SSE_RETRACT,
     SSE_RETRIEVAL,
     SSE_TOKEN,
-    DebugRead,
     DoneEvent,
     RetractEvent,
     RetrievalTraceRead,
@@ -527,7 +526,7 @@ def _done_payload(saved: CompletedAnswer, *, include_debug: bool) -> dict[str, o
         status=saved.status,
         refusal_reason=saved.refusal_reason,
         prompt_version=saved.prompt_version,
-        debug=DebugRead.model_validate(saved.debug) if include_debug else None,
+        debug=included_debug(saved.debug, include=include_debug),
     ).model_dump(mode="json")
 
 

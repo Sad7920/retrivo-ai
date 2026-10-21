@@ -1,4 +1,12 @@
-import type { AskDebug, Citation, DebugCandidate, RefusalReason, RetrievedSource } from "@/lib/api";
+import type {
+  AnswerStatus,
+  AskDebug,
+  Citation,
+  DebugCandidate,
+  RefusalReason,
+  RetrievedSource,
+  TokenUsage,
+} from "@/lib/api";
 import { defaultSortKey, sortCandidates } from "@/lib/debug-sort";
 import { formatCitationMeta } from "@/lib/source-format";
 
@@ -10,9 +18,13 @@ export const REFUSAL_EXPLANATIONS: Record<RefusalReason, string> = {
   ungrounded_claims: "A check found claims the retrieved passages do not support, so the draft was withdrawn.",
 };
 
-export function refusalExplanation(reason: RefusalReason | null): string {
-  if (reason == null) return "The documents do not contain enough support for an answer.";
-  return REFUSAL_EXPLANATIONS[reason];
+const GENERIC_REFUSAL_EXPLANATION =
+  "The documents do not contain enough support for an answer.";
+
+export function refusalExplanation(reason: RefusalReason | string | null): string {
+  if (reason == null) return GENERIC_REFUSAL_EXPLANATION;
+  const known = (Object.keys(REFUSAL_EXPLANATIONS) as RefusalReason[]).find((key) => key === reason);
+  return known == null ? GENERIC_REFUSAL_EXPLANATION : REFUSAL_EXPLANATIONS[known];
 }
 
 export type Passage = {
@@ -68,6 +80,20 @@ export function formatScore(value: number | null): string {
   const abs = Math.abs(value);
   if (abs !== 0 && abs < 0.001) return value.toExponential(1);
   return value.toFixed(3);
+}
+
+export function formatMilliseconds(value: number): string {
+  return `${value} ms`;
+}
+
+export function formatTokenUsage(usage: TokenUsage | null): string {
+  if (usage == null) return "—";
+  return `${usage.prompt_tokens ?? "—"} prompt · ${usage.completion_tokens ?? "—"} completion`;
+}
+
+export function formatDebugStatus(status: AnswerStatus, reason: RefusalReason | null): string {
+  if (status === "answered") return "Answered";
+  return `Refused${reason ? ` · ${reason.replaceAll("_", " ")}` : ""}`;
 }
 
 export function candidateLocator(candidate: DebugCandidate): string {

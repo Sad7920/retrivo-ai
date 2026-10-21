@@ -1,11 +1,20 @@
 "use client";
 
+import { XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { useDeveloperMode } from "@/components/app/developer-mode";
 import { UserMessage } from "@/components/retrivo/message";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Drawer,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerHeader,
+  DrawerTitle,
+} from "@/components/ui/drawer";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { CitedAnswer } from "@/components/workspace/cited-answer";
 import { Composer } from "@/components/workspace/composer";
 import { ConfirmDelete } from "@/components/workspace/confirm-delete";
@@ -183,20 +192,25 @@ export function WorkspaceView({
         <WorkspacePanel {...panelProps} />
       </aside>
 
-      <Sheet
+      <Drawer
+        swipeDirection="left"
         open={inspectKey !== null}
         onOpenChange={(open) => {
           if (!open) setInspectKey(null);
         }}
+        // direction="right"
+        autoFocus
       >
-        <SheetContent
-          side="right"
-          className="w-full bg-surface p-0 data-[side=right]:lg:right-[380px]! sm:max-w-none sm:w-[min(100%,720px)] lg:w-[min(100%-380px,760px)]"
-        >
-          <SheetHeader className="border-b border-border pr-12">
-            <SheetTitle>Retrieval</SheetTitle>
-            <SheetDescription>How this answer was retrieved.</SheetDescription>
-          </SheetHeader>
+        <DrawerContent className="h-full bg-surface p-0 data-[vaul-drawer-direction=right]:w-inspect! data-[vaul-drawer-direction=right]:max-w-none! data-[vaul-drawer-direction=right]:sm:max-w-none! data-[vaul-drawer-direction=right]:lg:w-inspect-beside! data-[vaul-drawer-direction=right]:lg:right-sources!">
+          <DrawerHeader className="border-b border-border pr-12">
+            <DrawerTitle>Retrieval</DrawerTitle>
+            <DrawerDescription>How this answer was retrieved.</DrawerDescription>
+          </DrawerHeader>
+          <DrawerClose asChild>
+            <Button variant="ghost" className="absolute top-3 right-3" size="icon-sm" aria-label="Close">
+              <XIcon />
+            </Button>
+          </DrawerClose>
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             <DebugPanel
               debug={panelMessage?.debug ?? null}
@@ -205,8 +219,8 @@ export function WorkspaceView({
               }}
             />
           </div>
-        </SheetContent>
-      </Sheet>
+        </DrawerContent>
+      </Drawer>
 
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent side="right" className="w-[min(100%,380px)] bg-surface p-0 sm:max-w-[380px]">

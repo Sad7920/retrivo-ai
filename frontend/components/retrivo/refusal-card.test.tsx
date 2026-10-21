@@ -42,6 +42,11 @@ describe("RefusalCard", () => {
     expect(onOpenPassage).toHaveBeenCalledWith("chunk-1");
   });
 
+  it("explains an unknown reason with the generic sentence", () => {
+    render(<RefusalCard reason="future_reason" />);
+    expect(screen.getByText(/do not contain enough support/)).toBeVisible();
+  });
+
   it("collapses the closest passages", async () => {
     const user = userEvent.setup();
     render(<RefusalCard passages={[passage]} />);

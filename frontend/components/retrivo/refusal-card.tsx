@@ -29,7 +29,7 @@ export function RefusalCard({
   onOpenPassage,
 }: {
   passages?: ClosestPassage[];
-  reason?: RefusalReason | null;
+  reason?: RefusalReason | string | null;
   animate?: boolean;
   onOpenPassage?: (id: string) => void;
 }) {
@@ -47,7 +47,7 @@ export function RefusalCard({
       <div className="flex items-start gap-3">
         <CircleAlert className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
         <div className="min-w-0 flex-1">
-          <h3 className="text-[18px] leading-snug font-medium text-foreground">
+          <h3 className="text-refusal-title text-foreground">
             Not enough evidence to answer
           </h3>
           <p className="mt-1.5 text-answer text-foreground">{REFUSAL_MESSAGE}</p>

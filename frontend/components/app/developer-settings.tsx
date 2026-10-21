@@ -9,14 +9,13 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { useDeveloperMode, type RetrievalSettings } from "@/components/app/developer-mode";
-import type { RetrievalMode } from "@/lib/api";
-
-const MODES: { value: RetrievalMode; label: string }[] = [
-  { value: "hybrid", label: "Hybrid" },
-  { value: "vector", label: "Vector" },
-  { value: "bm25", label: "BM25" },
-];
+import { useDeveloperMode } from "@/components/app/developer-mode";
+import {
+  FINAL_K_MAX,
+  FINAL_K_MIN,
+  RETRIEVAL_MODE_OPTIONS,
+  type RetrievalSettings,
+} from "@/lib/developer-preferences";
 
 export function DeveloperSettings({
   open,
@@ -63,7 +62,7 @@ export function DeveloperSettings({
                   Retrieval mode
                 </span>
                 <div role="radiogroup" aria-labelledby="retrieval-mode-label" className="flex flex-col gap-1.5">
-                  {MODES.map((mode) => (
+                  {RETRIEVAL_MODE_OPTIONS.map((mode) => (
                     <label key={mode.value} className="flex items-center gap-2 text-sm text-foreground">
                       <input
                         type="radio"
@@ -100,8 +99,8 @@ export function DeveloperSettings({
                 <Input
                   id="final-k"
                   type="number"
-                  min={1}
-                  max={20}
+                  min={FINAL_K_MIN}
+                  max={FINAL_K_MAX}
                   inputMode="numeric"
                   value={settings.k}
                   onChange={(event) => {
