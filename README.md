@@ -12,8 +12,9 @@ guessing — that refusal is a first-class success state, not an error.
 This is an engineering portfolio project. Correctness, testability and
 measurability matter more than feature count.
 
-**Status: milestone M2.5.** Workspaces, Clerk auth, document ingestion, local
+**Status: milestone M3.1.** Workspaces, Clerk auth, document ingestion, local
 semantic search, a cross-encoder re-rank, a cited answer, and the workspace UI.
+The eval corpus and golden-dataset tools live in [`eval/`](eval/README.md).
 Prompt text lives in `/prompts` as versioned YAML. Each assistant message
 records which version produced it, and stores the retrieval trace so it can be
 inspected later.
@@ -28,12 +29,113 @@ on each answer.
 
 ---
 
+## Architecture
+
+The browser holds a Clerk session and calls FastAPI with that session's JWT.
+The API verifies the token against Clerk's JWKS and scopes every query to the
+caller's workspaces. Postgres stores users, workspaces, documents, chunks, and
+conversations. Chroma stores one cosine collection per workspace. BM25 is an
+in-process index, rebuilt after a document is indexed or deleted. Prompt text
+is loaded from `/prompts`. Gemini is called only through `LLMClient`. The eval
+tools reuse the chunker and that client from the golden-set workflow.
+
+```mermaid
+flowchart TB
+  User([User]) --> Web["Next.js App Router"]
+  Clerk["Clerk"] --> Web
+  Web -->|"Bearer JWT"| API["FastAPI"]
+  API --> Auth["Verify JWT via JWKS"]
+  Auth --> Routes["Workspaces, documents, conversations, search, ask"]
+
+  Routes --> Ingest["Ingestion"]
+  Routes --> Ask["Ask"]
+
+  Ingest --> PG[("Postgres")]
+  Ingest --> Chroma[("Chroma")]
+  Ask --> PG
+  Ask --> Chroma
+  Ask --> BM25["BM25 index"]
+  Prompts["/prompts YAML"] --> Ask
+  Ask --> Gemini["Gemini"]
+
+  Eval["eval tools"] -.-> Ingest
+  Eval -.-> Gemini
+```
+
+A PDF, Markdown file, or public URL is parsed into blocks, chunked, and
+embedded with `BAAI/bge-small-en-v1.5`. Chunks are written to Postgres and
+Chroma after the upload response, and the document moves to `ready` when that
+finishes. A question is rewritten when it follows an earlier turn, retrieved
+as vector plus BM25, fused with reciprocal rank fusion, and re-ranked by a
+cross-encoder. A weak top score returns the refusal before Gemini is called.
+Otherwise the model writes a cited answer, and a factual sentence without a
+`[n]` marker becomes a refusal.
+
+```mermaid
+flowchart LR
+  Q["Question"] --> Rewrite["Rewrite follow-up"]
+  Rewrite --> Retrieve["Vector and BM25"]
+  Retrieve --> Fuse["Reciprocal rank fusion"]
+  Fuse --> Rerank["Cross-encoder"]
+  Rerank --> Gate{"Score above threshold?"}
+  Gate -->|no| Refuse["Refusal"]
+  Gate -->|yes| LLM["Gemini"]
+  LLM --> Cite["Citation check"]
+  Cite -->|pass| Answer["Cited answer"]
+  Cite -->|fail| Refuse
+```
+
+## RAG pipeline
+
+Indexing and asking are separate paths that meet in Postgres and Chroma.
+Passages are embedded as stored. A query is embedded with the BGE instruction
+prefix. Hybrid retrieval fuses the two ranked lists, re-ranks them, and the
+answer is written only from the chunks that remain.
+
+```mermaid
+flowchart TB
+  subgraph index [Index]
+    Doc["PDF, Markdown, or URL"] --> Parse["Parse into blocks"]
+    Parse --> Chunk["Chunk blocks"]
+    Chunk --> EmbedDoc["Embed passages"]
+    EmbedDoc --> PG[("Postgres")]
+    EmbedDoc --> Chroma[("Chroma")]
+    EmbedDoc --> Invalidate["Invalidate BM25 cache"]
+  end
+
+  subgraph query [Query]
+    Question["Question and recent turns"] --> Rewrite["Standalone query"]
+    Rewrite --> EmbedQ["Embed query with BGE prefix"]
+    EmbedQ --> Vector["Vector search"]
+    Rewrite --> BM25["BM25 search"]
+    Vector --> Fuse["Reciprocal rank fusion"]
+    BM25 --> Fuse
+    Fuse --> Rerank["Cross-encoder re-rank"]
+    Rerank --> Hydrate["Attach chunk text"]
+    Hydrate --> Gate{"Top score passes the gate?"}
+    Gate -->|refuse| Refuse["Refusal and closest passages"]
+    Gate -->|continue| Prompt["Render answer prompt"]
+    Prompt --> Model["Gemini"]
+    Model --> Review["Clean markers and check citations"]
+    Review -->|refuse| Refuse
+    Review -->|keep| Ground{"Grounding check enabled?"}
+    Ground -->|off| Cited["Cited answer"]
+    Ground -->|on| Second["Grounding call on cited chunks"]
+    Second -->|supported| Cited
+    Second -->|rejected| Refuse
+  end
+
+  Chroma --> Vector
+  PG --> BM25
+  PG --> Hydrate
+```
+
 ## Layout
 
 ```
 backend/    FastAPI, SQLAlchemy 2.0, Alembic — the API
 frontend/   Next.js App Router, TypeScript, Tailwind v4, shadcn/ui
-eval/       Golden dataset and eval runners (M3)
+eval/       Golden dataset, pinned docs corpus, and review tools (M3.1)
 prompts/    Versioned YAML prompts (M2.4)
 docs/       Design system and the decision log
 ```
@@ -143,6 +245,11 @@ uv run pytest          # 193 tests; the live Gemini test is skipped
 # uv run pytest --live # optional: one real Gemini call, needs GEMINI_API_KEY
 uv run ruff check .
 uv run ruff format --check .
+
+# Eval corpus and golden dataset (no network once the corpus is committed)
+uv run python ../eval/tools/fetch_corpus.py --check
+uv run python ../eval/tools/validate_dataset.py
+uv run pytest ../eval/tests
 
 # Frontend
 cd frontend
